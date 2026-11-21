@@ -102,6 +102,13 @@ public class MainV1 extends OpMode {
         ledss.setColor(Constants.LED.INIT);
         pollenSS.setLUT(Constants.POLLEN.shooterLUT(), Constants.POLLEN.hoodLUT());
         nectarSS.setLUT(Constants.NECTAR.shooterLUT(), Constants.NECTAR.hoodLUT());
+        if (Constants.AUTO.lastPose != null) {
+            telemetryM.addLine("LUNALA Team 35707");
+            telemetryM.addLine(true, "INIT DONE!");
+            telemetryM.addData(true, "Alliance", "auto");
+            telemetryM.addData(true, "Starting pos", "auto");
+            telemetryM.update();
+        }
     }
     public void onPromptsComplete() {
         alliance = prompter.get("alliance");
