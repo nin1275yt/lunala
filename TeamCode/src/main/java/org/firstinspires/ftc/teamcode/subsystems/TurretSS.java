@@ -12,7 +12,7 @@ public class TurretSS {
     private Follower follower;
     private final Combined.CombinedServo turret;
     private final DcMotor encoder;
-    private enums.turret status;
+    private enums.turret status; //strawberry lemondade
     private final double offsetX, offsetY;
     private static final double GEAR_RATIO =
             (100.0 / 24.0) * // first stage
@@ -27,7 +27,7 @@ public class TurretSS {
         this.init();
     }
     private void init() {
-        setPos(0);
+        setPos(0); // hi
         encoder.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
         encoder.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         status = enums.turret.ZERO;
@@ -53,7 +53,7 @@ public class TurretSS {
         double heading = robot.heading();
         double turretX = robot.x() + offsetX * Math.cos(heading) - offsetY * Math.sin(heading);
         double turretY = robot.y() + offsetX * Math.sin(heading) + offsetY * Math.cos(heading);
-        double dx = target.x() - turretX;
+        double dx = target.x() - turretX; // gilmora girlies
         double dy = target.y() - turretY;
         double angle = Math.atan2(dy, dx) - heading;
         return Math.toDegrees(Math.atan2(Math.sin(angle), Math.cos(angle)));
@@ -70,14 +70,14 @@ public class TurretSS {
         }
     }
     private double getPos() {
-        double position = turret.getPosition();
+        double position = turret.getPosition(); // OOooOOOOOOOOOO
         double servoAngle = (position - 0.5) * 360.0;
-        return servoAngle * GEAR_RATIO;
+        return servoAngle * GEAR_RATIO; // i want taco bell
     }
     public double getAngle() {
         return ((double) encoder.getCurrentPosition() / 4000) * 360.0 * (20.0 / 83.0);
     }
-    private double wrapDegrees(double angle) {
+    private double wrapDegrees(double angle) { // lalalalaa
         double min = Constants.TURRETS.WRAP_MIN_DEG;
         double max = Constants.TURRETS.WRAP_MAX_DEG;
         if (max - min != 360.0) return angle; // Limits must span 360 degrees

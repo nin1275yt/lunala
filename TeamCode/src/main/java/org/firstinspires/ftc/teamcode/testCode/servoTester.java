@@ -9,7 +9,7 @@ import com.qualcomm.robotcore.hardware.Servo;
 @TeleOp(name = "servoTester", group = "test_35707")
 public class servoTester extends LinearOpMode {
     public static double pos = 0;
-    public static String name = "hoodP";
+    public static String name = "hoodN";
     @Override
     public void runOpMode() {
         Servo servo = hardwareMap.get(Servo.class, name);

@@ -104,17 +104,17 @@ public class Constants {
     public static class FLOWER {
         public static double[] range = {
                 0,
-                1
+                0.5
         };
-        public static double INIT = 0;
+        public static double INIT = 1;
         public static double IDLE = 0.5;
-        public static double DOWN = 1;
+        public static double DOWN = 0;
     }
     @Configurable
     public static class STOPPER {
         public static double[] range = {
                 0,
-                1
+                0.55
         };
         public static double OPEN = 0;
         public static double CLOSE = 1;
