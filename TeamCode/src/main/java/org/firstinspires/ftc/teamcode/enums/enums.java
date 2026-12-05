@@ -23,4 +23,10 @@ public class enums {
         TOP,
         BOTTOM
     }
+    public enum DEBUG_LED {
+        AMBER,
+        RED,
+        GREEN,
+        OFF
+    }
 }

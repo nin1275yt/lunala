@@ -23,6 +23,7 @@ import org.firstinspires.ftc.teamcode.enums.enums;
 import org.firstinspires.ftc.teamcode.subsystems.LEDSS;
 import org.firstinspires.ftc.teamcode.subsystems.ShooterSS;
 import org.firstinspires.ftc.teamcode.subsystems.TurretSS;
+import org.firstinspires.ftc.teamcode.utils.Caching;
 import org.firstinspires.ftc.teamcode.utils.Combined.CombinedServo;
 import org.firstinspires.ftc.teamcode.utils.MultipleTelemetry;
 import org.firstinspires.ftc.teamcode.utils.TelemetryM;
@@ -30,14 +31,16 @@ import org.firstinspires.ftc.teamcode.utils.TelemetryM;
 @Configurable
 @TeleOp(name = "Main V1", group = ".ftc35707")
 public class MainV1 extends OpMode {
-    private DcMotorEx intake, transfer;
-    private Servo stopper, flower;
+    private Caching.CachingDcMotorEx intake, transfer;
+    private Caching.CachingServo stopper, flower;
     private Follower follower;
     private DigitalChannel bb, c1, c2;
     TelemetryM telemetryM;
     private final Prompter prompter = new Prompter(this);
     // subsystems
     LEDSS ledss;
+    LEDSS debugR;
+    LEDSS debugL;
     ShooterSS pollenSS;
     ShooterSS nectarSS;
     TurretSS pollenTS;
@@ -48,38 +51,40 @@ public class MainV1 extends OpMode {
     private enums.STARTING_POS startPos;
     private final PolygonZone robotZone = new PolygonZone(18, 18);
     private final Timer loop = new Timer();
+    private final Timer flash = new Timer();
     private boolean debug = false;
+    private boolean christmas = false;
 
     @Override
     public void init() {
         if (Constants.AUTO.lastPose == null) prompter.prompt("alliance", new OptionPrompt<>("Select Alliance", enums.ALLIANCE.RED, enums.ALLIANCE.BLUE))
                 .prompt("start_pos", new OptionPrompt<>("Starting Position", enums.STARTING_POS.TOP, enums.STARTING_POS.BOTTOM))
                 .onComplete(this::onPromptsComplete);
+        christmas = false;
         // motors
         DcMotorEx shooterP = hardwareMap.get(DcMotorEx.class, "shooterP"); // 6000 rpm
         DcMotorEx shooterN = hardwareMap.get(DcMotorEx.class, "shooterN"); // 6000 rpm
-        intake = hardwareMap.get(DcMotorEx.class, "intake"); // 2200 rpm
-        transfer = hardwareMap.get(DcMotorEx.class, "transfer"); // 2000 rpm
+        intake = new Caching.CachingDcMotorEx(hardwareMap.get(DcMotorEx.class, "intake")); // 2200 rpm
+        transfer = new Caching.CachingDcMotorEx(hardwareMap.get(DcMotorEx.class, "transfer")); // 2000 rpm
         // servos
-        //servos
         Servo hoodP = hardwareMap.get(Servo.class, "hoodP"); // 1x swyft speed
         Servo hoodN = hardwareMap.get(Servo.class, "hoodN"); // 1x swyft speed
-        stopper = hardwareMap.get(Servo.class, "stopper"); // 1x swyft speed
-        flower = hardwareMap.get(Servo.class, "flower"); // 1x axon max
+        stopper = new Caching.CachingServo(hardwareMap.get(Servo.class, "stopper")); // 1x swyft speed
+        flower = new Caching.CachingServo(hardwareMap.get(Servo.class, "flower")); // 1x axon max
         Servo leds = hardwareMap.get(Servo.class, "leds"); // 2x gobilda leds
-        CombinedServo turretP = new CombinedServo(hardwareMap.get(Servo.class, "turretP1"), hardwareMap.get(Servo.class, "turretP2")); // 2x axon mini
-        CombinedServo turretN = new CombinedServo(hardwareMap.get(Servo.class, "turretN1"), hardwareMap.get(Servo.class, "turretN2")); // 2x axon mini
+        CombinedServo turretP = new CombinedServo(new Caching.CachingServo(hardwareMap.get(Servo.class, "turretP1")), new Caching.CachingServo(hardwareMap.get(Servo.class, "turretP2"))); // 2x axon mini
+        CombinedServo turretN = new CombinedServo(new Caching.CachingServo(hardwareMap.get(Servo.class, "turretN1")), new Caching.CachingServo(hardwareMap.get(Servo.class, "turretN2"))); // 2x axon mini
         // sensors
         follower = org.firstinspires.ftc.teamcode.pedro.Constants.create(hardwareMap);
         bb = hardwareMap.get(DigitalChannel.class, "bb");
         c1 = hardwareMap.get(DigitalChannel.class, "c1");
         c2 = hardwareMap.get(DigitalChannel.class, "c2");
-        // sensors
         GoBildaPinpointDriver pinpoint = hardwareMap.get(GoBildaPinpointDriver.class, "pinpoint");
         MultipleTelemetry telemetry = new MultipleTelemetry(this.telemetry, PanelsTelemetry.INSTANCE.getFtcTelemetry());
         telemetryM = new TelemetryM(telemetry, debug);
         // reverse
         shooterP.setDirection(DcMotorSimple.Direction.REVERSE);
+        intake.setDirection(DcMotorSimple.Direction.REVERSE);
         // reset mode
         transfer.setMode(DcMotorEx.RunMode.STOP_AND_RESET_ENCODER);
         transfer.setMode(DcMotorEx.RunMode.RUN_WITHOUT_ENCODER);
@@ -92,15 +97,19 @@ public class MainV1 extends OpMode {
         flower.scaleRange(Constants.FLOWER.range[0], Constants.FLOWER.range[1]);
         // subsystems
         ledss = new LEDSS(leds);
-        pollenSS = new ShooterSS(follower, shooterP, Constants.POLLEN.pid, hoodP, -4.58, 0);
-        nectarSS = new ShooterSS(follower, shooterN, Constants.NECTAR.pid, hoodN, 3.53, 0);
-        pollenTS = new TurretSS(follower, turretP, hardwareMap.get(DcMotor.class, "leftRear"), -4.58, 0);
-        nectarTS = new TurretSS(follower, turretN, hardwareMap.get(DcMotor.class, "rightRear"), 3.53, 0);
+        debugL = new LEDSS(hardwareMap.get(DigitalChannel.class, "redL"), hardwareMap.get(DigitalChannel.class, "greenL"));
+        debugR = new LEDSS(hardwareMap.get(DigitalChannel.class, "redR"), hardwareMap.get(DigitalChannel.class, "greenR"));
+        pollenSS = new ShooterSS(follower, shooterP, Constants.POLLEN.pid, hoodP, -4.58, 0, Constants.POLLEN.shooter_offset);
+        nectarSS = new ShooterSS(follower, shooterN, Constants.NECTAR.pid, hoodN, 3.53, 0, Constants.NECTAR.shooter_offset);
+        pollenTS = new TurretSS(follower, turretP, hardwareMap.get(DcMotor.class, "leftRear"), -4.58, 0, Constants.POLLEN.turret_offset);
+        nectarTS = new TurretSS(follower, turretN, hardwareMap.get(DcMotor.class, "rightRear"), 3.53, 0, Constants.NECTAR.turret_offset);
         // init
         pollenSS.setIdle(Constants.POLLEN.idle);
         nectarSS.setIdle(Constants.NECTAR.idle);
         flower.setPosition(Constants.FLOWER.INIT);
         ledss.setColor(Constants.LED.INIT);
+        debugR.setColor(enums.DEBUG_LED.AMBER);
+        debugL.setColor(enums.DEBUG_LED.AMBER);
         pollenSS.setLUT(Constants.POLLEN.shooterLUT(), Constants.POLLEN.hoodLUT());
         nectarSS.setLUT(Constants.NECTAR.shooterLUT(), Constants.NECTAR.hoodLUT());
         if (Constants.AUTO.lastPose != null) {
@@ -122,6 +131,7 @@ public class MainV1 extends OpMode {
             if (alliance == enums.ALLIANCE.RED) follower.setPose(Constants.POSES.startPoses[2]);
             if (alliance == enums.ALLIANCE.BLUE) follower.setPose(Constants.POSES.startPoses[3]);
         }
+        christmas = true;
         telemetryM.addLine("LUNALA Team 35707");
         telemetryM.addLine(true, "------DEBUG------");
         telemetryM.addLine(true, "INIT DONE!");
@@ -135,11 +145,24 @@ public class MainV1 extends OpMode {
     public void init_loop() {
         prompter.run();
         if (gamepad1.optionsWasPressed()) telemetryM.setDebug(debug = !debug);
+        if (christmas) {
+            if (flash.milliseconds() > 600) {
+                flash.reset();
+            } else if (flash.milliseconds() > 300) {
+                debugR.setColor(enums.DEBUG_LED.RED);
+                debugL.setColor(enums.DEBUG_LED.GREEN);
+            } else {
+                debugR.setColor(enums.DEBUG_LED.GREEN);
+                debugL.setColor(enums.DEBUG_LED.RED);
+            }
+        }
     }
 
     @Override
     public void start() {
         flower.setPosition(Constants.FLOWER.IDLE);
+        debugR.setColor(enums.DEBUG_LED.RED);
+        debugL.setColor(enums.DEBUG_LED.GREEN);
         loop.reset();
     }
 
@@ -163,11 +186,24 @@ public class MainV1 extends OpMode {
         pollenTS.update(follower);
         nectarSS.update(follower);
         nectarTS.update(follower);
+        pollenSS.setOffset(Constants.POLLEN.shooter_offset);
+        pollenTS.setOffset(Constants.POLLEN.turret_offset);
+        nectarSS.setOffset(Constants.NECTAR.shooter_offset);
+        nectarTS.setOffset(Constants.NECTAR.turret_offset);
         robotZone.setPosition(follower.pose().x(), follower.pose().y());
         robotZone.setRotation(follower.pose().heading());
         if (robotZone.isInside(Constants.POSES.BOTTOM_ZONE)) target = alliance == enums.ALLIANCE.RED ? Constants.POSES.targets[2] : Constants.POSES.targets[3];
         else target = alliance == enums.ALLIANCE.RED ? Constants.POSES.targets[0] : Constants.POSES.targets[1];
         if (gamepad1.optionsWasPressed()) telemetryM.setDebug(debug = !debug);
+        // auto align turrets
+        if (Constants.TELEOP.alwaysAlignTurret) {
+            pollenTS.align(target);
+            nectarTS.align(target);
+        }
+        if (Constants.TELEOP.alwaysAlignShooter) {
+            pollenSS.align(target);
+            nectarSS.align(target); // shuttup
+        }
         // drive
         ManualDrive.driveOrHold(
                 follower,
@@ -196,10 +232,29 @@ public class MainV1 extends OpMode {
         }
         // align
         if (ALIGN) {
-            pollenSS.align(target);
-            nectarSS.align(target);
-            pollenTS.align(target);
-            nectarTS.align(target);
+            if (!Constants.TELEOP.alwaysAlignTurret) {
+                pollenTS.align(target);
+                nectarTS.align(target);
+            }
+            if (!Constants.TELEOP.alwaysAlignShooter) {
+                pollenSS.align(target);
+                nectarSS.align(target);
+            }
+        }
+        if (ready) {
+            gamepad1.rumble(0.8, 0.8, 1000);
+            gamepad2.rumble(0.4, 0.4, 1000);
+        } else {
+            gamepad1.rumble(0, 0, 100);
+            gamepad2.rumble(0, 0, 100);
+        }
+        // fixes
+        if (gamepad2.dpadRightWasPressed()) {
+            Constants.NECTAR.turret_offset += 5;
+            Constants.POLLEN.turret_offset += 5;
+        } else if (gamepad2.dpadLeftWasPressed()) {
+            Constants.NECTAR.turret_offset -= 5;
+            Constants.POLLEN.turret_offset -= 5;
         }
         // leds
         if (pollenSS.getStatus().equals(enums.shooter.ERROR) || nectarSS.getStatus().equals(enums.shooter.ERROR)) ledss.setColor(Constants.LED.ERROR);
@@ -207,6 +262,52 @@ public class MainV1 extends OpMode {
         else if (ready) ledss.setColor(Constants.LED.READY);
         else if (full) ledss.setColor(Constants.LED.FULL);
         else ledss.setColor(Constants.LED.IDLE);
+        // debug leds
+        if (pollenSS.getStatus().equals(enums.shooter.ERROR) || nectarSS.getStatus().equals(enums.shooter.ERROR)) {
+            // flash amber
+            if (flash.milliseconds() > 400) {
+                flash.reset();
+            } else if (flash.milliseconds() > 200) {
+                debugR.setColor(enums.DEBUG_LED.RED);
+                debugL.setColor(enums.DEBUG_LED.RED);
+            } else {
+                debugR.setColor(enums.DEBUG_LED.OFF);
+                debugL.setColor(enums.DEBUG_LED.OFF);
+            }
+        } else if (flower.getPosition() == Constants.FLOWER.DOWN) {
+            // flash red
+            if (flash.milliseconds() > 400) {
+                flash.reset();
+            } else if (flash.milliseconds() > 200) {
+                debugR.setColor(enums.DEBUG_LED.RED);
+                debugL.setColor(enums.DEBUG_LED.RED);
+            } else {
+                debugR.setColor(enums.DEBUG_LED.OFF);
+                debugL.setColor(enums.DEBUG_LED.OFF);
+            }
+        } else if (follower.holding()) {
+            // flash green
+            if (flash.milliseconds() > 500) {
+                flash.reset();
+            } else if (flash.milliseconds() > 250) {
+                debugR.setColor(enums.DEBUG_LED.GREEN);
+                debugL.setColor(enums.DEBUG_LED.GREEN);
+            } else {
+                debugR.setColor(enums.DEBUG_LED.OFF);
+                debugL.setColor(enums.DEBUG_LED.OFF);
+            }
+        } else {
+            // christmas
+            if (flash.milliseconds() > 800) {
+                flash.reset();
+            } else if (flash.milliseconds() > 400) {
+                debugR.setColor(enums.DEBUG_LED.RED);
+                debugL.setColor(enums.DEBUG_LED.GREEN);
+            } else {
+                debugR.setColor(enums.DEBUG_LED.GREEN);
+                debugL.setColor(enums.DEBUG_LED.RED);
+            }
+        }
         // telemetry
         telemetryM.addLine("LUNALA Team 35707");
         telemetryM.addLine(true, "------DEBUG------");
@@ -214,7 +315,7 @@ public class MainV1 extends OpMode {
         telemetryM.addLine(true, pollenSS.telemetry());
         telemetryM.addLine(true, nectarSS.telemetry());
         telemetryM.addLine(true, pollenTS.telemetry());
-        telemetryM.addLine(true, nectarTS.telemetry());
+        telemetryM.addLine(true, nectarTS.telemetry()); // get to coding NOW
         telemetryM.addLine(true, "------DEBUG------");
         telemetryM.update();
         loop.reset();

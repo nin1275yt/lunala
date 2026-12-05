@@ -19,76 +19,95 @@ public class ShooterSS {
     private final PIDFCoefficients pid;
     private enums.shooter status;
     private InterpLUT veloLUT, hoodLUT;
-    private double distance;
-    private final double offsetX, offsetY;
+    private double distance = Double.NaN;
+    private final double offsetX;
+    private final double offsetY;
+    private double offset;
     private long failTime = 0;
-    private boolean motorError = false, encoderError = false;
-    private double idle = 0;
+    private boolean motorError = false, encoderError = false, aligning = false;
+    private double idle = 0, targetVelocity = 0, targetHood = 0;
 
-    public ShooterSS(Follower follower, DcMotorEx motor, PIDFCoefficients pid, Servo hood, double offsetX, double offsetY) {
+    private static final double VELOCITY_TOLERANCE = 60;
+    private static final double MIN_FEEDBACK_VELOCITY = 10;
+    private static final double MIN_MONITORED_TARGET = 200;
+    private static final long FAILURE_TIMEOUT = 500;
+
+    public ShooterSS(Follower follower, DcMotorEx motor, PIDFCoefficients pid, Servo hood, double offsetX, double offsetY, double offset) {
         this.follower = follower;
         this.motor = motor;
         this.hood = hood;
         this.pid = pid;
         this.offsetX = offsetX;
         this.offsetY = offsetY;
+        this.offset = offset;
         init();
     }
     private void init() {
-        this.status = enums.shooter.FLOATING;
+        status = enums.shooter.FLOATING;
         hood.setPosition(0);
+        motor.setPower(0);
         motor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
         motor.setVelocityPIDFCoefficients(pid.p, pid.i, pid.d, pid.f);
         motor.setVelocity(0);
-        this.status = enums.shooter.ZERO;
+        status = enums.shooter.ZERO;
     }
     public void update(Follower follower) {
         this.follower = follower;
-        if (status == enums.shooter.ERROR || veloLUT == null || hoodLUT == null) return;
+        if (status == enums.shooter.ERROR) return;
+        // target velocity
+        if (!aligning) targetVelocity = idle;
+        // motor check
+        if (isMotorDead()) {
+            emergencyStop();
+            return;
+        }
+        motor.setVelocity(targetVelocity);
+        double current = motor.getVelocity();
+        double error = Math.abs(targetVelocity - current);
         // status
-        if (Math.abs(motor.getVelocity() - calculateVelo(distance)) < 60)
-            status = enums.shooter.READY;
-        else if (Math.abs(motor.getVelocity() - 0) < 60)
-            status = enums.shooter.ZERO;
-        else if (Math.abs(motor.getVelocity() - idle) < 60)
+        if (targetVelocity == 0) {
+            if (Math.abs(current) < VELOCITY_TOLERANCE)
+                status = enums.shooter.ZERO;
+            else
+                status = motor.getZeroPowerBehavior() == DcMotor.ZeroPowerBehavior.BRAKE ? enums.shooter.BREAK : enums.shooter.FLOATING;
+        } else if (aligning) {
+            status = error < VELOCITY_TOLERANCE ? enums.shooter.READY : enums.shooter.REVVING;
+        } else {
             status = enums.shooter.IDLE;
-        else if (status != enums.shooter.REVVING)
-            status = motor.getZeroPowerBehavior().equals(DcMotor.ZeroPowerBehavior.BRAKE) ? enums.shooter.BREAK : enums.shooter.FLOATING;
-        // idle
-        if (status != enums.shooter.REVVING && status != enums.shooter.READY && idle != 0)
-            motor.setVelocity(idle);
+        }
     }
     public void setLUT(InterpLUT veloLUT, InterpLUT hoodLUT) {
         this.veloLUT = veloLUT;
         this.hoodLUT = hoodLUT;
     }
     public void align(Pose target) {
+        if (status == enums.shooter.ERROR || veloLUT == null || hoodLUT == null) return;
+        aligning = true;
         distance = getDistance(target);
+        targetVelocity = calculateVelo(distance);
         // compensation calc
-        double velo = calculateVelo(distance);
         double current = motor.getVelocity();
-        double error = velo - current;
+        double error = targetVelocity - current;
         double compensation = error * Constants.SHOOTERS.hoodK;
         // hood calc
-        double hoodPosition = calculateHood(distance) + compensation;
-        hoodPosition = Math.max(0.0, Math.min(1.0, hoodPosition));
-        // set pos
-        if (isMotorDead()) {
-            motor.setVelocity(0);
-            hood.setPosition(0);
-            status = enums.shooter.ERROR;
-        } else {
-            hood.setPosition(hoodPosition);
-            motor.setVelocity(velo);
-            if (status != enums.shooter.READY) status = enums.shooter.REVVING;
-        }
+        targetHood = calculateHood(distance) + compensation;
+        targetHood = Math.max(0.0, Math.min(1.0, targetHood));
+        hood.setPosition(targetHood);
+        // status
+        status = Math.abs(error) < VELOCITY_TOLERANCE ? enums.shooter.READY : enums.shooter.REVVING;
+    }
+    public void stopAligning() {
+        aligning = false;
+        targetVelocity = idle;
+        failTime = 0;
     }
     private boolean isMotorDead() {
         double current = motor.getCurrent(CurrentUnit.AMPS);
-        boolean stopped = Math.abs(motor.getVelocity()) < 10 && Math.abs(calculateVelo(distance)) > 200;
+        double velocity = motor.getVelocity();
+        boolean stopped = Math.abs(velocity) < MIN_FEEDBACK_VELOCITY && Math.abs(targetVelocity) > MIN_MONITORED_TARGET;
         if (stopped) {
             if (failTime == 0) failTime = System.currentTimeMillis();
-            if (System.currentTimeMillis() - failTime > 500) {
+            if (System.currentTimeMillis() - failTime >= FAILURE_TIMEOUT) {
                 motorError = current < 0.1;
                 encoderError = !motorError;
             }
@@ -96,7 +115,16 @@ public class ShooterSS {
             failTime = 0;
             motorError = encoderError = false;
         }
-        return (motorError || encoderError);
+        return motorError || encoderError;
+    }
+    private void emergencyStop() {
+        aligning = false;
+        targetVelocity = targetHood = 0;
+        motor.setVelocity(0);
+        motor.setPower(0);
+        motor.setMotorDisable();
+        hood.setPosition(0);
+        status = enums.shooter.ERROR;
     }
     private double calculateHood(double distance) {
         return hoodLUT.get(distance);
@@ -109,39 +137,54 @@ public class ShooterSS {
         double heading = robot.heading();
         double x = robot.x() + offsetX * Math.cos(heading) - offsetY * Math.sin(heading);
         double y = robot.y() + offsetX * Math.sin(heading) + offsetY * Math.cos(heading);
-        return Math.hypot(target.x() - x, target.y() - y);
+        return Math.hypot(target.x() - x, target.y() - y) + offset;
     }
     public void setIdle(double idle) {
         this.idle = idle;
     }
+    public void setOffset(double offset) {
+        this.offset = offset;
+    }
     public enums.shooter getStatus() {
         return status;
+    }
+    public boolean isAligning() {
+        return aligning;
+    }
+    public boolean isReady() {
+        return status == enums.shooter.READY;
+    }
+    public double getTargetVelocity() {
+        return targetVelocity;
     }
     public String telemetry() {
         double currentVelocity = motor.getVelocity();
         double currentAmps = motor.getCurrent(CurrentUnit.AMPS);
-        double targetVelocity = Double.NaN;
-        double targetHood = Double.NaN;
-
-        if (veloLUT != null && hoodLUT != null) {
-            targetVelocity = calculateVelo(distance);
-            targetHood = calculateHood(distance);
-        }
+        double lutHood = Double.NaN;
+        if (hoodLUT != null && Double.isFinite(distance))
+            lutHood = calculateHood(distance);
+        long failureDuration = failTime == 0 ? 0 : System.currentTimeMillis() - failTime;
 
         return String.format(java.util.Locale.US,
                 "===== Shooter Telemetry =====\n" +
                         "-- Status --\n" +
                         "Status: %s\n" +
+                        "Aligning: %s\n" +
+                        "Motor enabled: %s\n" +
                         "Motor error: %s\n" +
                         "Encoder error: %s\n" +
+                        "Failure timer: %d ms\n" +
                         "-- Flywheel --\n" +
+                        "Encoder position: %d ticks\n" +
                         "Current velocity: %.1f ticks/sec\n" +
                         "Target velocity: %.1f ticks/sec\n" +
                         "Velocity error: %.1f ticks/sec\n" +
                         "Idle velocity: %.1f ticks/sec\n" +
+                        "Motor power: %.3f\n" +
                         "Motor current: %.2f A\n" +
                         "-- Hood --\n" +
                         "Current servo position: %.4f\n" +
+                        "Target hood position: %.4f\n" +
                         "LUT hood position: %.4f\n" +
                         "-- Shot --\n" +
                         "Distance: %.2f\n" +
@@ -151,15 +194,21 @@ public class ShooterSS {
                         "D: %.4f\n" +
                         "F: %.4f\n",
                 status,
+                aligning,
+                motor.isMotorEnabled(),
                 motorError,
                 encoderError,
+                failureDuration,
+                motor.getCurrentPosition(),
                 currentVelocity,
                 targetVelocity,
                 targetVelocity - currentVelocity,
                 idle,
+                motor.getPower(),
                 currentAmps,
                 hood.getPosition(),
                 targetHood,
+                lutHood,
                 distance,
                 pid.p,
                 pid.i,

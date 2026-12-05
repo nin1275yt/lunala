@@ -13,21 +13,24 @@ public class TurretSS {
     private final Combined.CombinedServo turret;
     private final DcMotor encoder;
     private enums.turret status; //strawberry lemondade
-    private final double offsetX, offsetY;
+    private final double offsetX;
+    private final double offsetY;
+    private double offset;
     private static final double GEAR_RATIO =
             (100.0 / 24.0) * // first stage
             (20.0 / 83.0); // second stage
     private double lastPosition = Double.NaN;
-    public TurretSS(Follower follower, Combined.CombinedServo turret, DcMotor encoder, double offsetX, double offsetY) {
+    public TurretSS(Follower follower, Combined.CombinedServo turret, DcMotor encoder, double offsetX, double offsetY, double offset) {
         this.follower = follower;
         this.turret = turret;
         this.encoder = encoder;
         this.offsetX = offsetX;
         this.offsetY = offsetY;
+        this.offset = offset;
         this.init();
     }
     private void init() {
-        setPos(0); // hi
+        turret.setPosition(0.5); // hi
         encoder.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
         encoder.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         status = enums.turret.ZERO;
@@ -59,7 +62,7 @@ public class TurretSS {
         return Math.toDegrees(Math.atan2(Math.sin(angle), Math.cos(angle)));
     }
     private void setPos(double angle) {
-        angle = wrapDegrees(angle);
+        angle = wrapDegrees(angle + offset);
         double position = 0.5 + angle / (GEAR_RATIO * 360.0);
         position = Math.max(0.0, Math.min(1.0, position));
         double minChange = Constants.TURRETS.MIN_CHANGE_DEG / (GEAR_RATIO * 360.0);
@@ -84,6 +87,9 @@ public class TurretSS {
         while (angle > max) angle -= 360.0;
         while (angle < min) angle += 360.0;
         return angle;
+    }
+    public void setOffset(double offset) {
+        this.offset = offset;
     }
     public enums.turret getStatus() {
         return status;
