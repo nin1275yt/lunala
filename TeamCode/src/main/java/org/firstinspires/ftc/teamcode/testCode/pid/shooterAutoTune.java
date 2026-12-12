@@ -1,0 +1,1465 @@
+package org.firstinspires.ftc.teamcode.testCode.pid;
+
+import com.bylazar.configurables.annotations.Configurable;
+import com.bylazar.telemetry.PanelsTelemetry;
+import com.qualcomm.hardware.lynx.LynxModule;
+import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
+import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.hardware.VoltageSensor;
+import com.qualcomm.robotcore.util.ElapsedTime;
+import com.qualcomm.robotcore.util.RobotLog;
+
+import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
+
+import org.firstinspires.ftc.teamcode.utils.MultipleTelemetry;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Standalone flywheel tuner. Uses direct SDK motor power and encoder velocity.
+ * Preserves the ramp, feedforward fit, target-step search and live verification.
+ * Gains are duty-cycle gains, not SDK PIDF coefficients.
+ * thank you baron
+ */
+@Configurable
+@TeleOp(name = "Shooter AutoTuner", group = "Tests")
+public class shooterAutoTune extends LinearOpMode {
+
+// ================================================================
+// TUNABLES (editable from FTC Dashboard before pressing Start)
+// ================================================================
+
+    /** Velocity (ticks/s) the control tests run at. Clamped to 90% of the max measured velocity. */
+    public static double TEST_TARGET = 1100;
+    public static String MOTOR_NAME = "shooterP";
+    public static String SECOND_MOTOR_NAME = "";
+    public static boolean REVERSE_PRIMARY = true;
+    public static boolean REVERSE_SECONDARY = false;
+    public static double TARGET_THRESHOLD = 28;
+    // Match the power-write threshold of the controller used in competition.
+    public static double POWER_WRITE_STEP = 0.001;
+
+    // ---- Phase 1: ramp ----
+    public static double RAMP_MIN_POWER = 0.15;
+    public static double RAMP_MAX_POWER = 0.95;
+    public static double RAMP_STEP = 0.05;
+    /** Window over which the velocity slope is judged for "settled". */
+    public static double SETTLE_WINDOW_MS = 250;
+    /** Settled when velocity drifts less than max(this, 1% of velocity) across the window. */
+    public static double SETTLE_DRIFT_TICKS = 15;
+    /** Never declare settled sooner than this after a power change (hides the motor dead time). */
+    public static double SETTLE_MIN_MS = 400;
+    public static double SETTLE_TIMEOUT_MS = 2500;
+    /** Averaging time after settling. */
+    public static double AVERAGE_MS = 300;
+    /** Samples below this velocity are ignored by the fit (static friction region). */
+    public static double MIN_FIT_VELOCITY = 100;
+    /** Abort if velocity is more negative than this under positive power. */
+    public static double NEGATIVE_ABORT_VELOCITY = 50;
+    /** Timeout for slower transitions (spin-down to the test target, stopping at the start). */
+    public static double TRANSITION_TIMEOUT_MS = 5000;
+
+// ---- Phase 2: feedforward check and noise ----
+    /** Steady-open-loop hold time used for the noise measurement and FF error. */
+    public static double NOISE_MS = 1000;
+    public static double DEADBAND_NOISE_MULT = 3.0;
+    /** Floor for the deadband so a perfectly quiet sensor does not give zero. */
+    public static double DEADBAND_MIN = 5.0;
+    /** Skip the kV trim if open-loop error at target is already below this (percent). */
+    public static double FF_TRIM_SKIP_PERCENT = 0.5;
+
+    // ---- Phase 2: target-step test ----
+    /** The step test holds (T - STEP_TICKS), then steps the target to T. Real dip depth is printed in Phase 3. */
+    public static double STEP_TICKS = 100;
+    public static int STEPS_PER_CANDIDATE = 2;
+    /** Window at the target, after recovery, used to measure hold quality. */
+    public static double HOLD_MS = 1000;
+    /** Must be inside the band this long before the step starts. */
+    public static double SETTLE_BAND_STAY_MS = 300;
+    public static double BAND_SETTLE_TIMEOUT_MS = 4000;
+    /** Recovered = inside the band and staying there this long. */
+    public static double RECOVERY_STAY_MS = 150;
+    public static double RECOVERY_TIMEOUT_MS = 1500;
+    /** Keep watching this long after recovery to catch overshoot and ringing (before the hold window). */
+    public static double POST_RECOVERY_MS = 400;
+    public static int OSC_CROSSINGS_MAX = 3;
+    /** Configured power cache skips power writes that change less than this. */
+    private double cachePowerStep;
+    /** Reject kP whose blind zone cachePowerStep/kP is larger than this fraction of the band. */
+    public static double MAX_RES_BAND_FRACTION = 0.5;
+
+    // ---- Cost weights ----
+    public static double W_OVERSHOOT = 2.0;
+    public static double W_HOLD = 10.0;
+    public static double W_OFFSET = 10.0;
+    public static double W_CHATTER = 500.0;
+    /** Candidates within this fraction of the best cost count as equivalent. */
+    public static double KEEP_WITHIN = 0.10;
+
+    // ---- Search ranges ----
+    public static double KP_MIN = 0.0005;
+    public static double KP_MAX = 0.04;
+    public static int KP_GRID_POINTS = 8;
+    public static int KP_REFINE_POINTS = 4;
+    /** The best candidates within this cost fraction get extra steps (up to RETEST_TOP of them). */
+    public static double RETEST_WITHIN = 0.25;
+    public static int RETEST_TOP = 3;
+    /** Comma separated speeds (ticks/s) where the final kP gets one step test each. Matches use ~1500-2250. */
+    public static String CHECK_TARGETS = "1500,2250";
+
+    // ---- Phase 3: live verification ----
+    public static double LIVE_DIP_MIN = 60;
+    public static double LIVE_DIP_NOISE_MULT = 5.0;
+    public static double LIVE_TARGET_STEP = 50;
+    public static String INTAKE_NAME = "intake";
+    public static String TRANSFER_NAME = "transfer";
+    public static double FEED_POWER = 1.0;
+    public static int TEST_SHOTS = 10;
+    public static double FEED_TIMEOUT_MS = 2000;
+    public static double ARM_TIMEOUT_MS = 5000;
+
+    /** Telemetry send period. Slower is better for loop time, faster is nicer for graphs. */
+    public static double TELEMETRY_PERIOD_MS = 40;
+
+// ================================================================
+// INTERNALS
+// ================================================================
+
+    private static final int SCREEN_TUNING = 0;
+    private static final int SCREEN_LIVE = 1;
+    private static final int LOG_LINES = 10;
+
+    /** Thrown from tick() when Stop is pressed so every wait loop unwinds without checks. */
+    private static final class StopRequested extends RuntimeException {
+    }
+
+    /** A condition that makes continuing pointless; the message is shown to the driver. */
+    private static final class TuneFailure extends RuntimeException {
+        TuneFailure(String message) {
+            super(message);
+        }
+    }
+
+    private static final class Hold {
+        boolean settled;
+        double settleMs;
+        double mean;
+        /** Std dev of velocity around its own linear trend, i.e. sensor noise. */
+        double std;
+    }
+
+    private static final class StepResult {
+        boolean ok;
+        String reason = "";
+        double recoveryMs, overshoot, holdStd, holdMeanErr, powerStd;
+        int crossings;
+    }
+
+    private static final class Candidate {
+        double kP;
+        /** Number of successful steps averaged into the metrics. */
+        int n;
+        double cost = Double.POSITIVE_INFINITY;
+        double recoveryMs, overshoot, holdStd, holdMeanErr, powerStd;
+        int crossings;
+        boolean rejected;
+        String reason = "";
+    }
+
+    /** Running mean/std with removal, for sliding windows. Values are shifted by the caller. */
+    private static final class RunningStats {
+        int n;
+        double sum, sumSq;
+
+        void add(double x) {
+            n++;
+            sum += x;
+            sumSq += x * x;
+        }
+
+        void remove(double x) {
+            n--;
+            sum -= x;
+            sumSq -= x * x;
+        }
+
+        void clear() {
+            n = 0;
+            sum = 0;
+            sumSq = 0;
+        }
+
+        double mean() {
+            return n > 0 ? sum / n : 0;
+        }
+
+        double std() {
+            if (n < 2) {
+                return 0;
+            }
+            return Math.sqrt(Math.max(0, (sumSq - sum * sum / n) / (n - 1)));
+        }
+    }
+
+    private DcMotorEx motor, secondMotor, intake, transfer;
+    private boolean feeding, autoTesting, liveFinished;
+    private int shotGoal;
+    private double feedStart, armStart;
+    private boolean prevA, prevX, prevY, prevCancel;
+    private double commandedTarget, controllerKP, controllerKV, controllerKS;
+    private double measuredVelocity, appliedPower = Double.NaN;
+    private double targetThreshold;
+    private MultipleTelemetry tele;
+    private List<LynxModule> hubs;
+    private final ElapsedTime clock = new ElapsedTime();
+
+    // loop bookkeeping
+    private double nowMs;
+    private double lastTickMs = -1;
+    private double loopSumMs, loopMaxMs;
+    private long loopCount;
+    private double lastTeleMs = -1e9;
+    private double lastVoltageMs = -1e9;
+    private double minVoltage = Double.POSITIVE_INFINITY;
+    private double maxVoltage = Double.NEGATIVE_INFINITY;
+
+    // screen
+    private String status = "";
+    private final List<String> log = new ArrayList<>();
+    private int screenMode = SCREEN_TUNING;
+    private double graphTarget = 0;
+    private double tuneStartMs;
+
+    // tuning results
+    private double kVFit, kSFit, fitR2, tauMs = Double.NaN, maxVelocity;
+    private double kVUsed, kSUsed;
+    private boolean kVTrimmed;
+    private double ffErrFitPercent, ffErrTrimPercent = Double.NaN;
+    private double testTarget, noise, deadband, band;
+    private double tunedKP;
+    private Candidate finalCandidate;
+    private final List<Double> checkTargets = new ArrayList<>();
+    private final List<String> checkLines = new ArrayList<>();
+
+    // live verification stats
+    private int liveShots, liveTimeouts;
+    private double liveLastRec = Double.NaN, liveSumRec, liveWorstRec, liveLastOver;
+    private final RunningStats liveHold = new RunningStats();
+    private double liveTarget;
+    private double liveVMin;
+    private final List<Double> liveDips = new ArrayList<>();
+    private int liveState;
+    private boolean prevUp, prevDown;
+
+// ================================================================
+// OP MODE
+// ================================================================
+
+    @Override
+    public void runOpMode() {
+        tele = new MultipleTelemetry(telemetry, PanelsTelemetry.INSTANCE.getFtcTelemetry());
+// Send to the driver station faster than the 250 ms default so velocity graphs are usable.
+        telemetry.setMsTransmissionInterval(50);
+
+        motor = hardwareMap.get(DcMotorEx.class, MOTOR_NAME);
+        if (!SECOND_MOTOR_NAME.trim().isEmpty()) {
+            secondMotor = hardwareMap.get(DcMotorEx.class, SECOND_MOTOR_NAME.trim());
+            if (secondMotor == motor) throw new IllegalArgumentException("Choose distinct motors");
+        }
+        configureMotor(motor, REVERSE_PRIMARY);
+        if (secondMotor != null) configureMotor(secondMotor, REVERSE_SECONDARY);
+        intake = hardwareMap.get(DcMotorEx.class, INTAKE_NAME);
+        transfer = hardwareMap.get(DcMotorEx.class, TRANSFER_NAME);
+        if (intake == transfer || intake == motor || transfer == motor || intake == secondMotor || transfer == secondMotor)
+            throw new IllegalArgumentException("Choose distinct shooter and feeder motors");
+        configureMotor(intake, false);
+        configureMotor(transfer, true);
+        intake.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        transfer.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        hubs = hardwareMap.getAll(LynxModule.class);
+
+        tele.addLine("Shooter AutoTuner ready.");
+        tele.addLine("The flywheel will spin up to near full power. Keep it clear, no balls loaded.");
+        tele.addData("Test target", "%.0f ticks/s (edit TEST_TARGET on Dashboard)", TEST_TARGET);
+        tele.addLine("Press Start. Takes about 2 minutes, then press X in live verification to test balls.");
+        tele.update();
+
+        waitForStart();
+        if (isStopRequested()) {
+            return;
+        }
+
+        for (LynxModule hub : hubs) {
+// MANUAL: one bulk read per loop (cleared in tick()), so velocity timing is consistent.
+            hub.setBulkCachingMode(LynxModule.BulkCachingMode.MANUAL);
+        }
+        cachePowerStep = Math.max(0, Math.min(0.1, POWER_WRITE_STEP));
+        targetThreshold = Math.max(0, TARGET_THRESHOLD);
+        clock.reset();
+        tuneStartMs = clock.milliseconds();
+
+        String failure = null;
+        try {
+            tune();
+            liveVerify();
+        } catch (StopRequested e) {
+// normal exit
+        } catch (TuneFailure e) {
+            failure = e.getMessage();
+        } finally {
+            stopFeeding();
+            motorOff();
+            for (LynxModule hub : hubs) {
+                hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
+            }
+        }
+
+        if (failure != null) {
+// Motor is already off and statics restored; just keep the reason on screen.
+            while (opModeIsActive()) {
+                tele.addLine("=== TUNING ABORTED ===");
+                tele.addLine(failure);
+                tele.addLine("Motors stopped. No external gains were changed. Press Stop.");
+                tele.update();
+                sleep(50);
+            }
+        }
+    }
+
+// ================================================================
+// TOP LEVEL TUNING FLOW
+// ================================================================
+
+    private void tune() {
+        waitUntilStopped();
+
+// ---------- Phase 1: kV / kS ----------
+        List<double[]> samples = runRamp();
+        double[] fit = fitPowerVsVelocity(samples);
+        kVFit = fit[0];
+        kSFit = Math.max(0, fit[1]);
+        fitR2 = rSquared(samples, kVFit, kSFit);
+        kVUsed = kVFit;
+        kSUsed = kSFit;
+
+        maxVelocity = 0;
+        for (double[] s : samples) {
+            maxVelocity = Math.max(maxVelocity, s[1]);
+        }
+        if (kVFit <= 0) {
+            throw new TuneFailure("Fit gave kV <= 0; velocity did not increase with power. "
+                    + "Check the encoder and the motor direction.");
+        }
+
+        double maxAllowed = 0.9 * maxVelocity;
+        testTarget = Math.min(TEST_TARGET, maxAllowed);
+        if (testTarget < 3 * MIN_FIT_VELOCITY) {
+            throw new TuneFailure("Test target " + fmt(testTarget, 0)
+                    + " ticks/s is too low to tune on. Raise TEST_TARGET or check the max velocity ("
+                    + fmt(maxVelocity, 0) + ").");
+        }
+        graphTarget = testTarget;
+        buildCheckTargets();
+        addLog(String.format(Locale.US, "kV %.8f kS %.4f R2 %.4f tau %s ms max %.0f",
+                kVFit, kSFit, fitR2, Double.isNaN(tauMs) ? "n/a" : fmt(tauMs, 0), maxVelocity));
+        if (testTarget < TEST_TARGET) {
+            addLog("Target clamped " + fmt(TEST_TARGET, 0) + " -> " + fmt(testTarget, 0)
+                    + " (90% of max)");
+        }
+
+// ---------- Phase 2a: feedforward check + noise ----------
+        feedforwardCheck();
+
+// ---------- Phase 2b: kP search (target-step tests) ----------
+        List<Candidate> kpResults = new ArrayList<>();
+        double kpFloor = cachePowerStep / (Math.max(0.05, MAX_RES_BAND_FRACTION) * band);
+        double kpMin = Math.max(Math.max(1e-5, KP_MIN), kpFloor);
+        if (kpMin > KP_MIN) {
+            addLog(String.format(Locale.US, "kP floor raised to %.5f (power step must stay under "
+                    + "%.0f%% of band %.0f)", kpMin, 100 * MAX_RES_BAND_FRACTION, band));
+        }
+        double kpMax = Math.max(kpMin * 2, KP_MAX);
+        int gridPoints = Math.max(2, KP_GRID_POINTS);
+        double ratio = Math.pow(kpMax / kpMin, 1.0 / (gridPoints - 1));
+        double[] grid = new double[gridPoints];
+        for (int i = 0; i < gridPoints; i++) {
+            grid[i] = kpMin * Math.pow(ratio, i);
+        }
+        for (int i = 0; i < grid.length; i++) {
+            status = String.format(Locale.US, "kP grid %d/%d", i + 1, grid.length);
+            kpResults.add(evaluate(grid[i]));
+        }
+
+        int bestIdx = bestIndex(kpResults);
+        if (bestIdx < 0) {
+            throw new TuneFailure("Every kP candidate was rejected (oscillation or no recovery). "
+                    + "Check that the flywheel is free, STEP_TICKS is sensible and the "
+                    + "feedforward result above looks right.");
+        }
+// Refine log-uniformly around the best grid point (extend past the edge if it is an edge).
+        double lo = bestIdx == 0 ? Math.max(kpMin, grid[0] / ratio) : grid[bestIdx - 1];
+        double hi = bestIdx == grid.length - 1 ? grid[grid.length - 1] * ratio : grid[bestIdx + 1];
+        for (int i = 1; i <= KP_REFINE_POINTS; i++) {
+            double frac = i / (double) (KP_REFINE_POINTS + 1);
+            double kp = lo * Math.pow(hi / lo, frac);
+            status = String.format(Locale.US, "kP refine %d/%d", i, KP_REFINE_POINTS);
+            kpResults.add(evaluate(kp));
+        }
+
+        retestTop(kpResults);
+        Candidate kpPick = pickWithinBest(kpResults);
+        if (kpPick == null) {
+            throw new TuneFailure("All refined kP candidates were rejected.");
+        }
+        tunedKP = kpPick.kP;
+        addLog(String.format(Locale.US, "kP pick %.5f (smallest within %.0f%% of best cost)",
+                tunedKP, KEEP_WITHIN * 100));
+
+        finalCandidate = kpPick;
+
+        runChecks();
+        graphTarget = testTarget;
+        addLog(String.format(Locale.US, "Tuning took %.0f s", (clock.milliseconds() - tuneStartMs) / 1000.0));
+
+        for (String line : resultLines()) {
+            RobotLog.ii("ShooterAutoTuner", "%s", line); // never pass text as the format (it has % signs)
+        }
+    }
+
+// ================================================================
+// PHASE 1: RAMP
+// ================================================================
+
+    private List<double[]> runRamp() {
+        List<double[]> samples = new ArrayList<>();
+// Respect the configured power-write threshold.
+        double rampStep = Math.max(Math.max(0.02, cachePowerStep), RAMP_STEP);
+        double rampMin = clamp01(RAMP_MIN_POWER);
+        double rampMax = Math.max(rampMin + rampStep, Math.min(1.0, RAMP_MAX_POWER));
+        int steps = (int) Math.round((rampMax - rampMin) / rampStep);
+        double prevMean = 0;
+        boolean tauDone = false;
+
+        for (int i = 0; i <= steps; i++) {
+            double power = clamp01(rampMin + i * rampStep);
+            status = String.format(Locale.US, "Ramp %d/%d power %.2f", i + 1, steps + 1, power);
+
+            ArrayList<double[]> rise = tauDone ? null : new ArrayList<double[]>();
+            Hold h = measureOpenLoop(power, SETTLE_TIMEOUT_MS, AVERAGE_MS, rise);
+            sampleVoltage();
+
+            if (h.mean < -NEGATIVE_ABORT_VELOCITY) {
+                throw new TuneFailure(String.format(Locale.US,
+                        "Velocity is NEGATIVE (%.0f ticks/s) under positive power %.2f. The motor "
+                                + "direction and encoder direction disagree. Check motor direction and encoder wiring, then rerun.", h.mean, power));
+            }
+
+            if (!tauDone && h.settled && h.mean - prevMean >= 2 * MIN_FIT_VELOCITY) {
+                tauMs = timeTo63Percent(rise, prevMean, h.mean);
+                tauDone = !Double.isNaN(tauMs);
+            }
+            prevMean = h.mean;
+
+// Unsettled points are biased, so they are only kept as a last resort below.
+            samples.add(new double[]{power, h.mean, h.settled ? 1 : 0});
+        }
+
+        List<double[]> good = new ArrayList<>();
+        List<double[]> any = new ArrayList<>();
+        for (double[] s : samples) {
+            if (s[1] >= MIN_FIT_VELOCITY) {
+                any.add(s);
+                if (s[2] > 0.5) {
+                    good.add(s);
+                }
+            }
+        }
+        List<double[]> use = good.size() >= 4 ? good : any;
+        if (use.size() < 3) {
+            throw new TuneFailure("Fewer than 3 usable ramp points. The flywheel is not responding to "
+                    + "power; check the encoder, motor name and direction.");
+        }
+        if (use != good) {
+            addLog("WARNING: few settled ramp points, fit includes unsettled ones");
+        }
+        return use;
+    }
+
+    /** Time from the power command until velocity first reaches 63.2% of the step (two samples in a row). */
+    private double timeTo63Percent(List<double[]> rise, double vStart, double vFinal) {
+        double level = vStart + 0.632 * (vFinal - vStart);
+        for (int i = 0; i + 1 < rise.size(); i++) {
+            if (rise.get(i)[1] >= level && rise.get(i + 1)[1] >= level) {
+                return rise.get(i)[0];
+            }
+        }
+        return Double.NaN;
+    }
+
+    /**
+     * Least squares of power = kV * v + kS. If the intercept comes out negative it is clamped to
+     * zero and kV is refit through the origin (just clamping would leave kV biased).
+     */
+    private double[] fitPowerVsVelocity(List<double[]> samples) {
+        int n = samples.size();
+        double sx = 0, sy = 0, sxy = 0, sxx = 0;
+        for (double[] s : samples) {
+            double v = s[1];
+            double p = s[0];
+            sx += v;
+            sy += p;
+            sxy += v * p;
+            sxx += v * v;
+        }
+        double denom = n * sxx - sx * sx;
+        if (Math.abs(denom) < 1e-9) {
+            return new double[]{0, sy / n};
+        }
+        double slope = (n * sxy - sx * sy) / denom;
+        double intercept = (sy - slope * sx) / n;
+        if (intercept < 0) {
+            slope = sxy / sxx;
+            intercept = 0;
+        }
+        return new double[]{slope, intercept};
+    }
+
+    private double rSquared(List<double[]> samples, double kV, double kS) {
+        double mean = 0;
+        for (double[] s : samples) {
+            mean += s[0];
+        }
+        mean /= samples.size();
+        double ssRes = 0, ssTot = 0;
+        for (double[] s : samples) {
+            double pred = kV * s[1] + kS;
+            ssRes += (s[0] - pred) * (s[0] - pred);
+            ssTot += (s[0] - mean) * (s[0] - mean);
+        }
+        return ssTot < 1e-12 ? 0 : 1 - ssRes / ssTot;
+    }
+
+// ================================================================
+// PHASE 2A: FEEDFORWARD CHECK + NOISE
+// ================================================================
+
+    private void feedforwardCheck() {
+        status = "Feedforward check at target";
+        double pA = clamp01(kVUsed * testTarget + kSUsed);
+// Long settle timeout: this step may have to spin DOWN from the top of the ramp.
+        Hold a = measureOpenLoop(pA, TRANSITION_TIMEOUT_MS, NOISE_MS, null);
+        sampleVoltage();
+
+        noise = a.std;
+        deadband = Math.max(DEADBAND_MIN, DEADBAND_NOISE_MULT * noise);
+// A band tighter than the noise can never be "stayed in" for 150 ms, so never go below it.
+        band = Math.max(targetThreshold, deadband);
+
+        ffErrFitPercent = 100.0 * (a.mean - testTarget) / testTarget;
+        addLog(String.format(Locale.US, "FF @%.0f: p=%.3f -> %.0f (%+.2f%%) noise %.1f band %.0f%s",
+                testTarget, pA, a.mean, ffErrFitPercent, noise, band, a.settled ? "" : " (not settled)"));
+
+        if (Math.abs(ffErrFitPercent) < FF_TRIM_SKIP_PERCENT) {
+            addLog("kV trim not needed");
+            return;
+        }
+
+// One Newton-style step using the fitted slope (dPower/dVelocity = kV), then verify by
+// measuring. Only kept if the measured error actually improves.
+        status = "kV trim";
+        double pB = clamp01(pA + (testTarget - a.mean) * kVFit);
+        Hold b = measureOpenLoop(pB, SETTLE_TIMEOUT_MS * 2, NOISE_MS / 2, null);
+        ffErrTrimPercent = 100.0 * (b.mean - testTarget) / testTarget;
+        double kVTrim = (pB - kSUsed) / testTarget;
+        if (Math.abs(ffErrTrimPercent) < Math.abs(ffErrFitPercent) && kVTrim > 0) {
+            kVUsed = kVTrim;
+            kVTrimmed = true;
+            addLog(String.format(Locale.US, "kV trimmed %.8f -> %.8f (error %+.2f%% -> %+.2f%%)",
+                    kVFit, kVUsed, ffErrFitPercent, ffErrTrimPercent));
+        } else {
+            addLog(String.format(Locale.US, "kV trim did not help (%+.2f%%), keeping fitted kV",
+                    ffErrTrimPercent));
+        }
+    }
+
+// ================================================================
+// PHASE 2B: TARGET-STEP TESTS
+// ================================================================
+
+    /** Width of the zone where the configured power-write step hides the error from the controller. */
+    private double blindZone(double kP) {
+        return cachePowerStep / kP;
+    }
+
+    private double costOf(Candidate c) {
+        return c.recoveryMs + W_OVERSHOOT * c.overshoot + W_HOLD * c.holdStd
+                + W_OFFSET * c.holdMeanErr + W_CHATTER * c.powerStd;
+    }
+
+    private Candidate evaluate(double kP) {
+        Candidate c = new Candidate();
+        c.kP = kP;
+        double blind = blindZone(kP);
+        if (blind > Math.max(0.05, MAX_RES_BAND_FRACTION) * band) {
+            c.rejected = true;
+            c.reason = String.format(Locale.US, "power step hides errors < %.1f ticks/s (band %.0f)",
+                    blind, band);
+        } else {
+            c = measure(kP);
+        }
+        logCandidate("", c);
+        return c;
+    }
+
+    private void logCandidate(String prefix, Candidate c) {
+        if (c.rejected) {
+            addLog(String.format(Locale.US, "%skP %.5f REJECT: %s", prefix, c.kP, c.reason));
+        } else {
+            addLog(String.format(Locale.US,
+                    "%skP %.5f rec %.0fms ov %.0f hold %.1f off %.1f pw %.3f blind %.1f cost %.0f (n=%d)",
+                    prefix, c.kP, c.recoveryMs, c.overshoot, c.holdStd, c.holdMeanErr, c.powerStd,
+                    blindZone(c.kP), c.cost, c.n));
+        }
+    }
+
+    /** Runs STEPS_PER_CANDIDATE target-step tests and averages them. */
+    private Candidate measure(double kP) {
+        Candidate c = new Candidate();
+        c.kP = kP;
+
+        double sRec = 0, sOver = 0, sHoldStd = 0, sHoldErr = 0, sPow = 0;
+        int done = 0;
+        for (int d = 0; d < Math.max(1, STEPS_PER_CANDIDATE); d++) {
+            StepResult r = runStep(kP, testTarget);
+            c.crossings = Math.max(c.crossings, r.crossings);
+            if (!r.ok) {
+                c.rejected = true;
+                c.reason = r.reason;
+                break; // no point spending time on a candidate that already failed
+            }
+            sRec += r.recoveryMs;
+            sOver += r.overshoot;
+            sHoldStd += r.holdStd;
+            sHoldErr += Math.abs(r.holdMeanErr); // abs per step so +/- offsets do not cancel
+            sPow += r.powerStd;
+            done++;
+        }
+
+        if (!c.rejected && done > 0) {
+            c.n = done;
+            c.recoveryMs = sRec / done;
+            c.overshoot = sOver / done;
+            c.holdStd = sHoldStd / done;
+            c.holdMeanErr = sHoldErr / done;
+            c.powerStd = sPow / done;
+            c.cost = costOf(c);
+        }
+        sampleVoltage();
+        return c;
+    }
+
+    /** Folds extra measurements b into a (weighted by step count). A failure in b rejects a. */
+    private void merge(Candidate a, Candidate b) {
+        a.crossings = Math.max(a.crossings, b.crossings);
+        if (b.rejected) {
+            a.rejected = true;
+            a.reason = "failed on re-test: " + b.reason;
+            return;
+        }
+        if (a.rejected || b.n == 0) {
+            return;
+        }
+        double wa = a.n, wb = b.n, w = wa + wb;
+        a.recoveryMs = (a.recoveryMs * wa + b.recoveryMs * wb) / w;
+        a.overshoot = (a.overshoot * wa + b.overshoot * wb) / w;
+        a.holdStd = (a.holdStd * wa + b.holdStd * wb) / w;
+        a.holdMeanErr = (a.holdMeanErr * wa + b.holdMeanErr * wb) / w;
+        a.powerStd = (a.powerStd * wa + b.powerStd * wb) / w;
+        a.n += b.n;
+        a.cost = costOf(a);
+    }
+
+    /**
+     * Two noisy steps cannot separate candidates that are within about 10% of each other, so the
+     * best few get more steps before the "smallest within KEEP_WITHIN" pick is made.
+     */
+    private void retestTop(List<Candidate> list) {
+        int b = bestIndex(list);
+        if (b < 0 || RETEST_TOP <= 0) {
+            return;
+        }
+        double limit = list.get(b).cost * (1 + RETEST_WITHIN);
+        List<Candidate> top = new ArrayList<>();
+        for (Candidate c : list) {
+            if (!c.rejected && c.cost <= limit && !top.contains(c)) {
+                top.add(c);
+            }
+        }
+        top.sort(new Comparator<Candidate>() {
+            @Override
+            public int compare(Candidate x, Candidate y) {
+                return Double.compare(x.cost, y.cost);
+            }
+        });
+        for (int i = 0; i < Math.min(top.size(), RETEST_TOP); i++) {
+            Candidate c = top.get(i);
+            status = String.format(Locale.US, "re-test %d/%d kP %.5f", i + 1,
+                    Math.min(top.size(), RETEST_TOP), c.kP);
+            merge(c, measure(c.kP));
+            logCandidate("retest ", c);
+        }
+    }
+
+    private void buildCheckTargets() {
+        double hi = 0.9 * maxVelocity;
+        for (double t : parseCsv(CHECK_TARGETS)) {
+            boolean usable = t >= 3 * MIN_FIT_VELOCITY && t <= hi
+                    && Math.abs(t - testTarget) >= 0.05 * testTarget;
+            if (usable && checkTargets.size() < 3) {
+                checkTargets.add(t);
+            }
+        }
+    }
+
+    /** One step test at each check target with the final gains; reported, not used for selection. */
+    private void runChecks() {
+        for (double t : checkTargets) {
+            status = String.format(Locale.US, "check @%.0f", t);
+            StepResult r = runStep(tunedKP, t);
+            String line;
+            if (r.ok) {
+                line = String.format(Locale.US,
+                        "Check @%.0f: recover %.0f ms, overshoot %.0f, hold std %.1f, offset %.1f",
+                        t, r.recoveryMs, r.overshoot, r.holdStd, Math.abs(r.holdMeanErr));
+            } else {
+                line = String.format(Locale.US, "Check @%.0f: FAILED (%s) - gains may not hold across speeds",
+                        t, r.reason);
+            }
+            checkLines.add(line);
+            addLog(line);
+        }
+    }
+
+    /**
+     * One target-step test at the given kP: settle at (target - STEP_TICKS), step the target to
+     * {@code target}, measure the recovery, then measure hold quality at the target. The settle
+     * phase also serves as the controlled step DOWN between repeats.
+     */
+    private StepResult runStep(double kP, double target) {
+        StepResult out = new StepResult();
+        double stepTicks = Math.min(STEP_TICKS, target - MIN_FIT_VELOCITY);
+        if (stepTicks <= 2 * band) {
+            out.reason = "step " + fmt(stepTicks, 0) + " ticks/s is not larger than 2x band "
+                    + fmt(band, 0) + " (raise STEP_TICKS)";
+            return out;
+        }
+        double pre = target - stepTicks;
+
+// 1. Get to steady state just below the target under these gains.
+        status = String.format(Locale.US, "kP %.5f: settling at %.0f", kP, pre);
+        graphTarget = pre;
+        driveClosedLoop(kP, pre);
+        if (!waitInBand(BAND_SETTLE_TIMEOUT_MS)) {
+            out.reason = "never settled at T-step (" + fmt(pre, 0) + ")";
+            return out;
+        }
+
+// 2. Step the target up and watch the recovery. The controller saturates, just as after a dip.
+        status = String.format(Locale.US, "kP %.5f: stepping to %.0f", kP, target);
+        graphTarget = target;
+        commandedTarget = target;
+        double t0 = nowMs; // same clock as every other timestamp in this loop
+        double vMax = Double.NEGATIVE_INFINITY;
+        double stayStart = -1;
+        double recoveredEntry = -1;
+        double confirmAt = -1;
+// The step starts below the band, so the first side is "below".
+        int sideState = -1;
+        int crossings = 0;
+
+        while (true) {
+            tick();
+            double v = measuredVelocity;
+            double err = v - target;
+            vMax = Math.max(vMax, v);
+
+// Hysteresis: only count a crossing once error leaves the noise deadband on the far side.
+            int newSide = err > deadband ? 1 : (err < -deadband ? -1 : sideState);
+            if (newSide != sideState) {
+                crossings++;
+                sideState = newSide;
+            }
+
+            if (Math.abs(err) <= band) {
+                if (stayStart < 0) {
+                    stayStart = nowMs;
+                }
+                if (recoveredEntry < 0 && nowMs - stayStart >= RECOVERY_STAY_MS) {
+                    recoveredEntry = stayStart;
+                    confirmAt = nowMs;
+                }
+            } else {
+                stayStart = -1;
+            }
+
+            if (recoveredEntry >= 0 && nowMs - confirmAt >= POST_RECOVERY_MS) {
+                break;
+            }
+            if (recoveredEntry < 0 && nowMs - t0 >= RECOVERY_TIMEOUT_MS) {
+                break;
+            }
+        }
+
+        out.crossings = crossings;
+        if (recoveredEntry < 0) {
+            out.reason = "no recovery in " + fmt(RECOVERY_TIMEOUT_MS, 0) + " ms";
+            return out;
+        }
+        if (crossings >= OSC_CROSSINGS_MAX) {
+            out.reason = "oscillation (" + crossings + " crossings)";
+            return out;
+        }
+        out.recoveryMs = recoveredEntry - t0;
+// Overshoot beyond the noise deadband; otherwise every candidate gets a free ~3 sigma penalty.
+        out.overshoot = Math.max(0, vMax - target - deadband);
+
+// 3. Hold quality at the target, after recovery and ringing have been observed.
+        status = String.format(Locale.US, "kP %.5f: holding %.0f", kP, target);
+        RunningStats vel = new RunningStats();
+        RunningStats pow = new RunningStats();
+        double h0 = nowMs;
+        while (nowMs - h0 < HOLD_MS) {
+            tick();
+            vel.add(measuredVelocity - target);
+            pow.add(appliedPower);
+        }
+        out.holdStd = vel.std();
+        out.holdMeanErr = vel.mean();
+        out.powerStd = pow.std();
+        out.ok = true;
+        return out;
+    }
+
+    /** Waits until the velocity has stayed inside the band for SETTLE_BAND_STAY_MS. */
+    private boolean waitInBand(double timeoutMs) {
+        double t0 = nowMs;
+        double stayStart = -1;
+        while (nowMs - t0 < timeoutMs) {
+            tick();
+            double err = measuredVelocity - commandedTarget;
+            if (Math.abs(err) <= band) {
+                if (stayStart < 0) {
+                    stayStart = nowMs;
+                }
+                if (nowMs - stayStart >= SETTLE_BAND_STAY_MS) {
+                    return true;
+                }
+            } else {
+                stayStart = -1;
+            }
+        }
+        return false;
+    }
+
+    private int bestIndex(List<Candidate> list) {
+        int best = -1;
+        for (int i = 0; i < list.size(); i++) {
+            Candidate c = list.get(i);
+            if (!c.rejected && (best < 0 || c.cost < list.get(best).cost)) {
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * Among non-rejected candidates within KEEP_WITHIN of the best cost, returns the one with the
+     * smallest kP.
+     */
+    private Candidate pickWithinBest(List<Candidate> list) {
+        int b = bestIndex(list);
+        if (b < 0) {
+            return null;
+        }
+        double limit = list.get(b).cost * (1 + KEEP_WITHIN);
+        Candidate pick = list.get(b);
+        for (Candidate c : list) {
+// Skip rejects, clearly worse costs, and candidates that hold with a visible offset.
+            if (c.rejected || c.cost > limit || c.holdMeanErr > deadband) {
+                continue;
+            }
+            if (c.kP < pick.kP) {
+                pick = c;
+            }
+        }
+        return pick;
+    }
+
+// ================================================================
+// PHASE 3: LIVE VERIFICATION WITH REAL BALLS
+// ================================================================
+
+    private void liveVerify() {
+        screenMode = SCREEN_LIVE;
+        double hiLimit = 0.9 * maxVelocity;
+        double loLimit = Math.min(500, hiLimit);
+        liveTarget = Math.max(loLimit, Math.min(hiLimit, testTarget));
+        graphTarget = liveTarget;
+        driveTunedClosedLoop(liveTarget);
+
+        status = "Live verification: waiting for armed";
+        shotGoal = Math.max(1, TEST_SHOTS);
+        prevA = gamepad1.a;
+        prevX = gamepad1.x;
+        prevY = gamepad1.y;
+        prevCancel = gamepad1.right_bumper;
+        double dipThreshold = Math.max(band + 1, Math.max(LIVE_DIP_NOISE_MULT * noise, LIVE_DIP_MIN));
+        ArrayDeque<double[]> window = new ArrayDeque<>();
+        double inBandSince = -1;
+        liveState = 0; // 0 settling, 1 armed (holding), 2 shot in progress
+
+        double dipAt = 0, stayStart = -1, recoveredEntry = -1, confirmAt = -1, vMax = 0;
+
+        while (true) {
+            tick();
+
+// Manual edge detection on the raw dpad booleans (works on every SDK 10.x build).
+            boolean up = gamepad1.dpad_up && !prevUp;
+            boolean down = gamepad1.dpad_down && !prevDown;
+            prevUp = gamepad1.dpad_up;
+            prevDown = gamepad1.dpad_down;
+            boolean a = gamepad1.a && !prevA;
+            boolean x = gamepad1.x && !prevX;
+            boolean y = gamepad1.y && !prevY;
+            boolean cancel = gamepad1.right_bumper && !prevCancel;
+            prevA = gamepad1.a;
+            prevX = gamepad1.x;
+            prevY = gamepad1.y;
+            prevCancel = gamepad1.right_bumper;
+            if (y) { finishLive("TEST ENDED BY OPERATOR"); return; }
+            if (cancel) {
+                autoTesting = false;
+                stopFeeding();
+                status = "Feeding cancelled";
+            } else if (x && !autoTesting && liveState == 1 && !feeding) {
+                liveShots = liveTimeouts = 0;
+                liveSumRec = liveWorstRec = liveLastOver = 0;
+                liveLastRec = Double.NaN;
+                liveDips.clear();
+                shotGoal = Math.max(1, TEST_SHOTS);
+                autoTesting = true;
+                armStart = nowMs;
+                status = "Automatic ball testing";
+            } else if (a && !autoTesting) {
+                if (feeding) stopFeeding();
+                else if (liveState == 1) startFeeding();
+            }
+            if ((up || down) && !autoTesting && !feeding && liveState != 2) {
+                liveTarget += up ? LIVE_TARGET_STEP : -LIVE_TARGET_STEP;
+                liveTarget = Math.max(loLimit, Math.min(hiLimit, liveTarget));
+                graphTarget = liveTarget;
+                commandedTarget = liveTarget;
+                liveState = 0;
+                inBandSince = -1;
+                window.clear();
+                liveHold.clear();
+            }
+
+            double v = measuredVelocity;
+            double err = v - liveTarget;
+
+            if (liveState == 0) {
+// Wait for the flywheel to be steady before watching for dips, so spin-up and
+// target changes are not counted as shots.
+                if (Math.abs(err) <= band) {
+                    if (inBandSince < 0) {
+                        inBandSince = nowMs;
+                    }
+                    if (nowMs - inBandSince >= SETTLE_BAND_STAY_MS) {
+                        liveState = 1;
+                    }
+                } else {
+                    inBandSince = -1;
+                }
+            } else if (liveState == 1) {
+                if (err < -dipThreshold) {
+                    stopFeeding();
+                    liveState = 2;
+                    dipAt = nowMs;
+                    vMax = v;
+                    liveVMin = v;
+                    stayStart = -1;
+                    recoveredEntry = -1;
+                } else {
+                    window.addLast(new double[]{nowMs, err});
+                    liveHold.add(err);
+                    while (window.size() > 1 && nowMs - window.peekFirst()[0] > HOLD_MS) {
+                        liveHold.remove(window.removeFirst()[1]);
+                    }
+                }
+            } else {
+                vMax = Math.max(vMax, v);
+                if (recoveredEntry < 0) {
+                    liveVMin = Math.min(liveVMin, v); // only the dip itself, not post-recovery noise
+                }
+                if (Math.abs(err) <= band) {
+                    if (stayStart < 0) {
+                        stayStart = nowMs;
+                    }
+                    if (recoveredEntry < 0 && nowMs - stayStart >= RECOVERY_STAY_MS) {
+                        recoveredEntry = stayStart;
+                        confirmAt = nowMs;
+                    }
+                } else {
+                    stayStart = -1;
+                }
+
+                boolean recovered = recoveredEntry >= 0;
+                if (recovered && err < -dipThreshold) {
+// Next ball fired before the post-recovery window finished.
+                    recordShot(recoveredEntry - dipAt, Math.max(0, vMax - liveTarget - deadband));
+                    dipAt = nowMs;
+                    vMax = v;
+                    liveVMin = v;
+                    stayStart = -1;
+                    recoveredEntry = -1;
+                } else if (recovered && nowMs - confirmAt >= POST_RECOVERY_MS) {
+                    recordShot(recoveredEntry - dipAt, Math.max(0, vMax - liveTarget - deadband));
+                    liveState = 0;
+                    inBandSince = -1;
+                    window.clear();
+                    liveHold.clear();
+                } else if (!recovered && nowMs - dipAt >= 2 * RECOVERY_TIMEOUT_MS) {
+                    liveTimeouts++;
+                    if (autoTesting) { finishLive("TEST INCOMPLETE: recovery timeout"); return; }
+                    liveState = 0;
+                    inBandSince = -1;
+                    window.clear();
+                    liveHold.clear();
+                }
+            }
+            if (autoTesting && liveShots >= shotGoal) {
+                finishLive("TEST COMPLETE");
+                return;
+            }
+            if (feeding && nowMs - feedStart >= Math.max(100, FEED_TIMEOUT_MS)) {
+                stopFeeding();
+                if (autoTesting) { finishLive("TEST INCOMPLETE: no shot detected"); return; }
+                status = "Manual feed timeout";
+            }
+            if (autoTesting && !feeding) {
+                if (liveState == 1 && Math.abs(err) <= band) {
+                    startFeeding();
+                    armStart = nowMs;
+                } else if (liveState == 2) {
+                    armStart = nowMs;
+                } else if (nowMs - armStart >= Math.max(100, ARM_TIMEOUT_MS)) {
+                    finishLive("TEST INCOMPLETE: flywheel not ready");
+                    return;
+                }
+            }
+        }
+    }
+
+    private void startFeeding() {
+        if (isStopRequested()) throw new StopRequested();
+        double p = clamp01(FEED_POWER);
+        if (!Double.isFinite(p)) throw new TuneFailure("Invalid feed power");
+        intake.setPower(p);
+        transfer.setPower(p);
+        feeding = true;
+        status = "Feeding";
+        feedStart = nowMs;
+    }
+
+    private void stopFeeding() {
+        if (intake != null) try { intake.setPower(0); } catch (RuntimeException ignored) { }
+        if (transfer != null) try { transfer.setPower(0); } catch (RuntimeException ignored) { }
+        feeding = false;
+    }
+
+    private void finishLive(String message) {
+        stopFeeding();
+        motorOff();
+        autoTesting = false;
+        liveFinished = true;
+        status = message;
+        graphTarget = 0;
+        for (String line : resultLines()) RobotLog.ii("ShooterAutoTuner", "%s", line);
+        while (opModeIsActive()) {
+            render();
+            sleep(100);
+        }
+    }
+
+    /** Recovery is measured from the moment the dip was detected, so it slightly underestimates. */
+    private void recordShot(double recoveryMs, double overshoot) {
+        if (liveDips.size() < 200) {
+            liveDips.add(liveTarget - liveVMin);
+        }
+        liveShots++;
+        liveLastRec = recoveryMs;
+        liveSumRec += recoveryMs;
+        liveWorstRec = Math.max(liveWorstRec, recoveryMs);
+        liveLastOver = overshoot;
+    }
+
+// ================================================================
+// DRIVING THE REAL SHOOTER
+// ================================================================
+
+    private void configureMotor(DcMotorEx m, boolean reverse) {
+        m.setPower(0);
+        m.setDirection(reverse ? DcMotorSimple.Direction.REVERSE : DcMotorSimple.Direction.FORWARD);
+        m.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        m.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+    }
+
+    private void driveOpenLoop(double power) {
+        controllerKP = 0;
+        controllerKS = 0;
+        controllerKV = power;
+        commandedTarget = 1;
+    }
+
+    private void driveClosedLoop(double kP, double target) {
+        controllerKV = kVUsed;
+        controllerKS = kSUsed;
+        controllerKP = kP;
+        commandedTarget = target;
+    }
+
+    private void driveTunedClosedLoop(double target) {
+        driveClosedLoop(tunedKP, target);
+    }
+
+    private void updateController() {
+        measuredVelocity = motor.getVelocity();
+        if (!Double.isFinite(measuredVelocity)) throw new TuneFailure("Invalid encoder velocity");
+        double p = clamp01(controllerKV * commandedTarget + controllerKP * (commandedTarget - measuredVelocity) + controllerKS);
+        if (!Double.isFinite(p)) throw new TuneFailure("Invalid motor power");
+        if (Double.isNaN(appliedPower) || (p != appliedPower && Math.abs(p - appliedPower) >= cachePowerStep) || (p == 0 && appliedPower != 0)) {
+            motor.setPower(p);
+            if (secondMotor != null) secondMotor.setPower(p);
+            appliedPower = p;
+        }
+    }
+
+    private void motorOff() {
+        try { motor.setPower(0); } catch (RuntimeException ignored) { }
+        if (secondMotor != null) {
+            try { secondMotor.setPower(0); } catch (RuntimeException ignored) { }
+        }
+        appliedPower = 0;
+    }
+
+// ================================================================
+// MEASUREMENT HELPERS
+// ================================================================
+
+    /** Open-loop at the given power: wait until settled, then collect collectMs of samples. */
+    private Hold measureOpenLoop(double power, double settleTimeoutMs, double collectMs,
+                                 List<double[]> riseOut) {
+        driveOpenLoop(power);
+        double t0 = clock.milliseconds();
+        ArrayDeque<double[]> window = new ArrayDeque<>();
+        Hold h = new Hold();
+
+        while (true) {
+            tick();
+            double v = measuredVelocity;
+            if (riseOut != null) {
+                riseOut.add(new double[]{nowMs - t0, v});
+            }
+            window.addLast(new double[]{nowMs, v});
+            while (window.size() > 1 && nowMs - window.peekFirst()[0] > SETTLE_WINDOW_MS) {
+                window.removeFirst();
+            }
+            double elapsed = nowMs - t0;
+            if (elapsed >= SETTLE_MIN_MS && nowMs - window.peekFirst()[0] >= 0.9 * SETTLE_WINDOW_MS) {
+                double drift = Math.abs(slopePerMs(window)) * SETTLE_WINDOW_MS;
+                if (drift <= Math.max(SETTLE_DRIFT_TICKS, 0.01 * Math.abs(v))) {
+                    h.settled = true;
+                    break;
+                }
+            }
+            if (elapsed >= settleTimeoutMs) {
+                break;
+            }
+        }
+        h.settleMs = nowMs - t0;
+
+        List<double[]> pts = new ArrayList<>();
+        double c0 = nowMs;
+        while (nowMs - c0 < collectMs) {
+            tick();
+            pts.add(new double[]{nowMs, measuredVelocity});
+        }
+
+        int n = pts.size();
+        double sumT = 0, sumV = 0;
+        for (double[] p : pts) {
+            sumT += p[0];
+            sumV += p[1];
+        }
+        h.mean = n > 0 ? sumV / n : measuredVelocity;
+        if (n >= 3) {
+            double slope = slopePerMs(pts);
+            double meanT = sumT / n;
+            double ss = 0;
+            for (double[] p : pts) {
+                double resid = p[1] - (h.mean + slope * (p[0] - meanT));
+                ss += resid * resid;
+            }
+            h.std = Math.sqrt(ss / (n - 1));
+        }
+        return h;
+    }
+
+    /** Least-squares slope of value over time, in value per millisecond. Points are {t, value}. */
+    private static double slopePerMs(Iterable<double[]> pts) {
+        int n = 0;
+        double sumT = 0, sumV = 0;
+        for (double[] p : pts) {
+            sumT += p[0];
+            sumV += p[1];
+            n++;
+        }
+        if (n < 2) {
+            return 0;
+        }
+        double meanT = sumT / n;
+        double meanV = sumV / n;
+        double num = 0, den = 0;
+        for (double[] p : pts) {
+            num += (p[0] - meanT) * (p[1] - meanV);
+            den += (p[0] - meanT) * (p[0] - meanT);
+        }
+        return den < 1e-9 ? 0 : num / den;
+    }
+
+    /** Spin down at 0 power until stopped so the first ramp step and the tau measurement start from rest. */
+    private void waitUntilStopped() {
+        status = "Waiting for flywheel to be stopped";
+        driveOpenLoop(0);
+        double t0 = clock.milliseconds();
+        double stillSince = -1;
+        while (true) {
+            tick();
+            if (Math.abs(measuredVelocity) < 25) {
+                if (stillSince < 0) {
+                    stillSince = nowMs;
+                }
+                if (nowMs - stillSince >= 300) {
+                    return;
+                }
+            } else {
+                stillSince = -1;
+            }
+            if (nowMs - t0 > 15000) {
+                addLog("WARNING: flywheel still moving at start; tau may be off");
+                return;
+            }
+        }
+    }
+
+// ================================================================
+// LOOP, TELEMETRY
+// ================================================================
+
+    /**
+     * One control loop iteration: clear the bulk cache, run the internal controller, keep timing,
+     * and send telemetry at a fixed rate. Every wait in this class loops over this; there are no
+     * sleeps, so the controller under test always runs at full loop speed.
+     */
+    private void tick() {
+        if (isStopRequested()) {
+            throw new StopRequested();
+        }
+        for (LynxModule hub : hubs) {
+            hub.clearBulkCache();
+        }
+        updateController();
+        nowMs = clock.milliseconds();
+
+        if (lastTickMs >= 0) {
+            double dt = nowMs - lastTickMs;
+            loopSumMs += dt;
+            loopMaxMs = Math.max(loopMaxMs, dt);
+            loopCount++;
+        }
+        lastTickMs = nowMs;
+
+        sampleVoltage();
+        if (nowMs - lastTeleMs >= TELEMETRY_PERIOD_MS) {
+            lastTeleMs = nowMs;
+            render();
+        }
+    }
+
+    private void render() {
+        tele.addLine("=== Shooter AutoTuner ===");
+        tele.addData("Status", screenMode == SCREEN_LIVE ? liveStatus() : status);
+        if (screenMode == SCREEN_LIVE) {
+            addLiveLines();
+        } else {
+            tele.addData("Elapsed", "%.0f s", (nowMs - tuneStartMs) / 1000.0);
+            for (int i = Math.max(0, log.size() - LOG_LINES); i < log.size(); i++) {
+                tele.addLine(log.get(i));
+            }
+        }
+// Series for Dashboard graphing.
+        tele.addData("velocity", measuredVelocity);
+        tele.addData("target", graphTarget);
+        tele.addData("power", appliedPower);
+        tele.addData("loop ms (avg/max)", "%.2f / %.1f",
+                loopCount > 0 ? loopSumMs / loopCount : 0, loopMaxMs);
+        tele.update();
+    }
+
+    private String liveStatus() {
+        if (liveFinished) return status;
+        String prefix = autoTesting ? "Auto " + liveShots + "/" + shotGoal + ": " : "";
+        if (liveState == 2) return prefix + "Shot detected - measuring recovery";
+        if (feeding) return prefix + "Feeding - waiting for shot";
+        if (liveState == 0) return prefix + "Waiting for stable flywheel";
+        if (autoTesting) return prefix + "Waiting to resume feeding";
+        if ("Feeding cancelled".equals(status) || "Manual feed timeout".equals(status)) {
+            return status + " - ready, press X or A";
+        }
+        return "ARMED - press X to start automatic testing";
+    }
+
+    private void addLiveLines() {
+        for (String line : resultLines()) {
+            tele.addLine(line);
+        }
+        tele.addLine("--- Live verification ---");
+        tele.addData("Auto progress", "%d / %d", liveShots, shotGoal);
+        tele.addData("Intake / transfer", feeding ? "ON" : "OFF");
+        tele.addData("Auto testing", autoTesting ? "RUNNING" : "OFF");
+        if (liveFinished) tele.addLine("Motor power off. Copy results, then press Stop.");
+        else tele.addLine("X: auto test | A: feed one event | Y: finish | RB: cancel");
+        tele.addLine("Copy these gains into your own controller; no external gains are changed.");
+        tele.addData("Live target", "%.0f ticks/s (dpad up/down = +/-%.0f)", liveTarget, LIVE_TARGET_STEP);
+        String state = liveState == 0 ? "settling" : (liveState == 1 ? "armed" : "shot in progress");
+        tele.addData("State", liveFinished ? "finished" : state);
+        tele.addData("Shots", liveShots);
+        if (liveShots > 0) {
+            tele.addData("Recovery ms last/avg/worst", "%.0f / %.0f / %.0f",
+                    liveLastRec, liveSumRec / liveShots, liveWorstRec);
+            tele.addData("Last overshoot", "%.0f ticks/s", liveLastOver);
+        }
+        if (liveTimeouts > 0) {
+            tele.addData("Recovery timeouts", liveTimeouts);
+        }
+        if (!liveDips.isEmpty()) {
+            double med = median(liveDips);
+            tele.addData("Real dip depth last/median", "%.0f / %.0f ticks/s",
+                    liveDips.get(liveDips.size() - 1), med);
+            tele.addLine(String.format(Locale.US, "Suggested STEP_TICKS = %.0f (median real dip, now %.0f). "
+                            + "The dip is measured with the controller running, so it is shallower than a bare ball hit.",
+                    med, STEP_TICKS));
+        }
+        tele.addData("Hold std dev (last 1 s)", "%.1f ticks/s", liveHold.std());
+        tele.addData("Hold mean error", "%.1f ticks/s", liveHold.mean());
+    }
+
+    /** The lines to copy into your controller plus the supporting numbers. */
+    private List<String> resultLines() {
+        List<String> lines = new ArrayList<>();
+        lines.add("=== RESULTS (copy into your controller) ===");
+        lines.add(String.format(Locale.US, "kV = %.8f", kVUsed));
+        lines.add(String.format(Locale.US, "kS = %.4f", kSUsed));
+        lines.add(String.format(Locale.US, "kP = %.5f", tunedKP));
+        lines.add(String.format(Locale.US, "kV fit %.8f%s R2 %.4f tau %s ms max %.0f ticks/s",
+                kVFit, kVTrimmed ? ", trimmed to " + fmt8(kVUsed) : " (used as is)", fitR2,
+                Double.isNaN(tauMs) ? "n/a" : fmt(tauMs, 0), maxVelocity));
+        lines.add(String.format(Locale.US, "Open-loop FF error at %.0f: fit %+.2f%%%s", testTarget,
+                ffErrFitPercent, Double.isNaN(ffErrTrimPercent) ? ""
+                        : String.format(Locale.US, ", after trim %+.2f%%", ffErrTrimPercent)));
+        lines.add(String.format(Locale.US, "Sensor noise %.1f ticks/s, band +/-%.0f", noise, band));
+        lines.add(String.format(Locale.US, "Power step %.4f: blind zone +/-%.1f ticks/s",
+                cachePowerStep, blindZone(tunedKP)));
+        if (finalCandidate != null) {
+            lines.add(String.format(Locale.US,
+                    "Step test (T-%.0f -> T): recover %.0f ms, overshoot %.0f, hold std %.1f, offset %.1f, "
+                            + "power std %.3f",
+                    STEP_TICKS, finalCandidate.recoveryMs, finalCandidate.overshoot,
+                    finalCandidate.holdStd, finalCandidate.holdMeanErr, finalCandidate.powerStd));
+        }
+        lines.addAll(checkLines);
+        if (maxVoltage >= minVoltage) {
+            lines.add(String.format(Locale.US,
+                    "Battery during test: min %.2f V (max %.2f V). kV was measured at this voltage; "
+                            + "it drifts as the battery sags.", minVoltage, maxVoltage));
+        }
+        return lines;
+    }
+
+    private void sampleVoltage() {
+        if (nowMs - lastVoltageMs < 500) {
+            return;
+        }
+        lastVoltageMs = nowMs;
+        for (VoltageSensor sensor : hardwareMap.voltageSensor) {
+            double v = sensor.getVoltage();
+            if (!Double.isFinite(v) || v <= 0) continue;
+            minVoltage = Math.min(minVoltage, v);
+            maxVoltage = Math.max(maxVoltage, v);
+        }
+    }
+
+    private void addLog(String line) {
+        log.add(line);
+    }
+
+// ================================================================
+// SMALL UTILITIES
+// ================================================================
+
+    private static double clamp01(double x) {
+        return Math.max(0, Math.min(1, x));
+    }
+
+    private static double median(List<Double> values) {
+        List<Double> sorted = new ArrayList<>(values);
+        Collections.sort(sorted);
+        int n = sorted.size();
+        return n == 0 ? 0 : (n % 2 == 1 ? sorted.get(n / 2) : 0.5 * (sorted.get(n / 2 - 1) + sorted.get(n / 2)));
+    }
+
+    private static String fmt(double x, int decimals) {
+        return String.format(Locale.US, "%." + decimals + "f", x);
+    }
+
+    private static String fmt8(double x) {
+        return String.format(Locale.US, "%.8f", x);
+    }
+
+    private static List<Double> parseCsv(String csv) {
+        List<Double> out = new ArrayList<>();
+        if (csv == null) {
+            return out;
+        }
+        for (String part : csv.split(",")) {
+            String s = part.trim();
+            if (s.isEmpty()) {
+                continue;
+            }
+            try {
+                out.add(Double.parseDouble(s));
+            } catch (NumberFormatException ignored) {
+// skip malformed entries rather than killing a tuning run
+            }
+        }
+        return out;
+    }
+}

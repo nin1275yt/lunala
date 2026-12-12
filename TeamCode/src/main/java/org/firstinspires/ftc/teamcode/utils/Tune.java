@@ -28,4 +28,12 @@ public class Tune {
             this.D = D;
         }
     }
+    public static class ShooterCoefficients {
+        public double kP, kV, kS;
+        public ShooterCoefficients(double kP, double kV, double kS) {
+            this.kP = kP;
+            this.kV = kV;
+            this.kS = kS;
+        }
+    }
 }

@@ -7,6 +7,8 @@ import com.seattlesolvers.solverslib.util.InterpLUT;
 import com.skeletonarmy.marrow.zones.Point;
 import com.skeletonarmy.marrow.zones.PolygonZone;
 
+import org.firstinspires.ftc.teamcode.utils.Tune;
+
 public class Constants {
     @Configurable
     public static class LED {
@@ -20,11 +22,10 @@ public class Constants {
 
     @Configurable
     public static class POLLEN {
-        public static PIDFCoefficients pid = new PIDFCoefficients(
-                10,
-                0,
-                0,
-                22
+        public static Tune.ShooterCoefficients tune = new Tune.ShooterCoefficients(
+                0.00786,
+                0.00046905,
+                0.1344
         );
         public static double turret_offset = 0;
         public static double shooter_offset = 0;
@@ -61,11 +62,10 @@ public class Constants {
 
     @Configurable
     public static class NECTAR {
-        public static PIDFCoefficients pid = new PIDFCoefficients(
-                20,
+        public static Tune.ShooterCoefficients tune = new Tune.ShooterCoefficients(
                 0,
                 0,
-                28
+                0
         );
         public static double turret_offset = 0;
         public static double shooter_offset = 0;
