@@ -90,7 +90,7 @@ public class MainV1 extends OpMode {
         transfer.setMode(DcMotorEx.RunMode.RUN_WITHOUT_ENCODER);
         intake.setMode(DcMotorEx.RunMode.RUN_WITHOUT_ENCODER);
         bb.setMode(DigitalChannel.Mode.INPUT);
-        pinpoint.recalibrateIMU();
+        // pinpoint.recalibrateIMU();
         // limits
         hoodP.scaleRange(Constants.POLLEN.hoodRange[0], Constants.POLLEN.hoodRange[1]);
         hoodN.scaleRange(Constants.NECTAR.hoodRange[0], Constants.NECTAR.hoodRange[1]);
@@ -105,13 +105,14 @@ public class MainV1 extends OpMode {
         nectarTS = new TurretSS(follower, turretN, hardwareMap.get(DcMotor.class, "rightRear"), 3.53, 0, Constants.NECTAR.turret_offset);
         // init
         pollenSS.setIdle(Constants.POLLEN.idle);
-        nectarSS.setIdle(Constants.NECTAR.idle);
+        nectarSS.setIdle(Constants.TELEOP.pollenOnly ? 0 : Constants.NECTAR.idle);
         flower.setPosition(Constants.FLOWER.INIT);
         ledss.setColor(Constants.LED.INIT);
         debugR.setColor(enums.DEBUG_LED.AMBER);
         debugL.setColor(enums.DEBUG_LED.AMBER);
         pollenSS.setLUT(Constants.POLLEN.shooterLUT(), Constants.POLLEN.hoodLUT());
         nectarSS.setLUT(Constants.NECTAR.shooterLUT(), Constants.NECTAR.hoodLUT());
+        stopper.setPosition(Constants.STOPPER.CLOSE);
         if (Constants.AUTO.lastPose != null) {
             telemetryM.addLine("LUNALA Team 35707");
             telemetryM.addLine(true, "INIT DONE!");
@@ -238,8 +239,11 @@ public class MainV1 extends OpMode {
             }
             if (!Constants.TELEOP.alwaysAlignShooter) {
                 pollenSS.align(target);
-                nectarSS.align(target);
+                if (!Constants.TELEOP.pollenOnly) nectarSS.align(target);
             }
+        } else {
+            pollenSS.stopAligning();
+            nectarSS.stopAligning();
         }
         if (ready) {
             gamepad1.rumble(0.8, 0.8, 1000);
@@ -258,7 +262,7 @@ public class MainV1 extends OpMode {
         }
         // leds
         if (pollenSS.getStatus().equals(enums.shooter.ERROR) || nectarSS.getStatus().equals(enums.shooter.ERROR)) ledss.setColor(Constants.LED.ERROR);
-        else if (pollenSS.getStatus().equals(enums.shooter.REVVING) || nectarSS.getStatus().equals(enums.shooter.REVVING) || pollenTS.getStatus().equals(enums.turret.TURNING) || nectarTS.getStatus().equals(enums.turret.TURNING)) ledss.setColor(Constants.LED.REVVING);
+        else if (pollenSS.getStatus().equals(enums.shooter.REVVING) || nectarSS.getStatus().equals(enums.shooter.REVVING)) ledss.setColor(Constants.LED.REVVING);
         else if (ready) ledss.setColor(Constants.LED.READY);
         else if (full) ledss.setColor(Constants.LED.FULL);
         else ledss.setColor(Constants.LED.IDLE);
@@ -312,6 +316,8 @@ public class MainV1 extends OpMode {
         telemetryM.addLine("LUNALA Team 35707");
         telemetryM.addLine(true, "------DEBUG------");
         telemetryM.addData(true, "Loop Time", loop.milliseconds());
+        telemetryM.addData(true, "Follower:", follower.pose());
+        telemetryM.addData(true, "stopper", stopper.getPosition());
         telemetryM.addLine(true, pollenSS.telemetry());
         telemetryM.addLine(true, nectarSS.telemetry());
         telemetryM.addLine(true, pollenTS.telemetry());

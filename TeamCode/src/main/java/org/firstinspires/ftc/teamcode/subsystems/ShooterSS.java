@@ -46,10 +46,16 @@ public class ShooterSS {
         status = enums.shooter.FLOATING;
         hood.setPosition(0);
         motor.setPower(0);
-        motor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         motor.setVelocityPIDFCoefficients(pid.p, pid.i, pid.d, pid.f);
         motor.setVelocity(0);
         status = enums.shooter.ZERO;
+    }
+    public void updateShooter(double targetVel){
+        double currentVel = motor.getVelocity();
+        if(targetVel<=0) motor.setPower(0);
+        else if(currentVel<targetVel) motor.setPower(1);
+        else motor.setPower(0);
     }
     public void update(Follower follower) {
         this.follower = follower;
@@ -61,6 +67,7 @@ public class ShooterSS {
             emergencyStop();
             return;
         }
+        // updateShooter(targetVelocity);
         motor.setVelocity(targetVelocity);
         double current = motor.getVelocity();
         double error = Math.abs(targetVelocity - current);

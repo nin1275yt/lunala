@@ -78,7 +78,7 @@ public class TurretSS {
         return servoAngle * GEAR_RATIO; // i want taco bell
     }
     public double getAngle() {
-        return ((double) encoder.getCurrentPosition() / 4000) * 360.0 * (20.0 / 83.0);
+        return ((double) -encoder.getCurrentPosition() / 4000) * 360.0 * (20.0 / 83.0);
     }
     private double wrapDegrees(double angle) { // lalalalaa
         double min = Constants.TURRETS.WRAP_MIN_DEG;
@@ -97,7 +97,7 @@ public class TurretSS {
     public String telemetry() {
         Pose robot = follower.pose();
         double heading = robot.heading();
-        int ticks = encoder.getCurrentPosition();
+        int ticks = (int) getAngle();
         double actual = (ticks / 4000.0) * 360.0 * (20.0 / 83.0);
         double target = getPos();
         double turretX = robot.x()

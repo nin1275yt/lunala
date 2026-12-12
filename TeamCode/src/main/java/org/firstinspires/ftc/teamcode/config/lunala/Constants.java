@@ -21,32 +21,34 @@ public class Constants {
     @Configurable
     public static class POLLEN {
         public static PIDFCoefficients pid = new PIDFCoefficients(
-                50,
+                10,
                 0,
                 0,
-                30
+                22
         );
         public static double turret_offset = 0;
         public static double shooter_offset = 0;
         public static InterpLUT shooterLUT() {
             InterpLUT lut = new InterpLUT();
-            lut.add(0000, 1000);
-            lut.add(0001, 1000);
-            lut.add(0002, 1000);
-            lut.add(0003, 1000);
-            lut.add(0004, 1000);
-            lut.add(0005, 1000);
+            lut.add(0, idle);
+            lut.add(40, 1020);
+            lut.add(45, 1040);
+            lut.add(50, 1070);
+            lut.add(53, 1100);
+            lut.add(76.5, 1140);
+            lut.add(94, 1210);
             lut.createLUT();
             return lut;
         }
         public static InterpLUT hoodLUT() {
             InterpLUT lut = new InterpLUT();
-            lut.add(0000, 0.0);
-            lut.add(0001, 0.0);
-            lut.add(0002, 0.0);
-            lut.add(0003, 0.0);
-            lut.add(0004, 0.0);
-            lut.add(0005, 0.0);
+            lut.add(0, 0.0);
+            lut.add(40, 0.0);
+            lut.add(45, 0.1);
+            lut.add(50, 0.5);
+            lut.add(53, 0.6);
+            lut.add(76.5, 0.8);
+            lut.add(94, 1);
             lut.createLUT();
             return lut;
         }
@@ -54,33 +56,33 @@ public class Constants {
                 0,
                 0.35
         };
-        public static double idle = 900;
+        public static double idle = 600;
     }
 
     @Configurable
     public static class NECTAR {
         public static PIDFCoefficients pid = new PIDFCoefficients(
-                50,
+                20,
                 0,
                 0,
-                30
+                28
         );
         public static double turret_offset = 0;
         public static double shooter_offset = 0;
         public static InterpLUT shooterLUT() {
             InterpLUT lut = new InterpLUT();
-            lut.add(0000, 1000);
-            lut.add(0001, 1000);
-            lut.add(0002, 1000);
-            lut.add(0003, 1000);
-            lut.add(0004, 1000);
-            lut.add(0005, 1000);
+            lut.add(0, idle);
+            lut.add(0001, idle);
+            lut.add(0002, idle);
+            lut.add(0003, idle);
+            lut.add(0004, idle);
+            lut.add(0005, idle);
             lut.createLUT();
             return lut;
         }
         public static InterpLUT hoodLUT() {
             InterpLUT lut = new InterpLUT();
-            lut.add(0000, 0.0);
+            lut.add(0, 0.0);
             lut.add(0001, 0.0);
             lut.add(0002, 0.0);
             lut.add(0003, 0.0);
@@ -93,7 +95,7 @@ public class Constants {
                 0,
                 0.395
         };
-        public static double idle = 900;
+        public static double idle = 600;
     }
     @Configurable
     public static class SHOOTERS {
@@ -107,7 +109,7 @@ public class Constants {
                 0.5
         };
         public static double INIT = 1;
-        public static double IDLE = 0.8;
+        public static double IDLE = 0.5;
         public static double DOWN = 0;
     }
     @Configurable
@@ -123,6 +125,7 @@ public class Constants {
     public static class TELEOP {
         public static boolean alwaysAlignTurret = true;
         public static boolean alwaysAlignShooter = false;
+        public static boolean pollenOnly = true;
     }
     @Configurable
     public static class POSES {
@@ -134,10 +137,10 @@ public class Constants {
                 new Pose(133.7,9,Math.toRadians(90)), // bottom blue
         };
         public static final Pose[] targets = {
-                new Pose(57,80), // top red
-                new Pose(84,80), // top blue
-                new Pose(57,61), // bottom red
-                new Pose(84,61), // bottom blue
+                new Pose(70,80), // top red
+                new Pose(80,80), // top blue
+                new Pose(70,61), // bottom red
+                new Pose(80 ,61), // bottom blue
         };
     }
     @Configurable
