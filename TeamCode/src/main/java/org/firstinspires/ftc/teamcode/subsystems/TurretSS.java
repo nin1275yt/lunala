@@ -16,10 +16,8 @@ public class TurretSS {
     private final double offsetX;
     private final double offsetY;
     private double offset;
-    private static final double GEAR_RATIO =
-            (100.0 / 24.0) * // first stage
-            (20.0 / 83.0); // second stage
     private double lastPosition = Double.NaN;
+    private double targetAngle = 0;
     public TurretSS(Follower follower, Combined.CombinedServo turret, DcMotor encoder, double offsetX, double offsetY, double offset) {
         this.follower = follower;
         this.turret = turret;
@@ -30,17 +28,18 @@ public class TurretSS {
         this.init();
     }
     private void init() {
-        turret.setPosition(0.5); // hi
+        turret.setPosition(Constants.TURRETS.CENTER); // hi
+        lastPosition = Constants.TURRETS.CENTER;
         encoder.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
         encoder.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         status = enums.turret.ZERO;
     }
     public void update(Follower follower) {
         this.follower = follower;
-        double target = getPos();
+        double target = targetAngle;
         double error = wrapDegrees(target - getAngle());
         // status
-        if (Math.abs(error) < 15) {
+        if (isReachable(target) && Math.abs(error) < Constants.TURRETS.TOLERANCE_DEG) {
             status = Math.abs(target) < 1
                     ? enums.turret.ZERO
                     : enums.turret.ALIGNED;
@@ -63,9 +62,10 @@ public class TurretSS {
     }
     private void setPos(double angle) {
         angle = wrapDegrees(angle + offset);
-        double position = 0.5 + angle / (GEAR_RATIO * 360.0);
+        targetAngle = angle;
+        double position = Constants.TURRETS.CENTER + Constants.TURRETS.PPR * Math.toRadians(angle);
         position = Math.max(0.0, Math.min(1.0, position));
-        double minChange = Constants.TURRETS.MIN_CHANGE_DEG / (GEAR_RATIO * 360.0);
+        double minChange = Math.abs(Constants.TURRETS.PPR) * Math.toRadians(Constants.TURRETS.MIN_CHANGE_DEG);
         if (Double.isNaN(lastPosition)
                 || Math.abs(position - lastPosition) >= minChange) {
             turret.setPosition(position);
@@ -74,11 +74,14 @@ public class TurretSS {
     }
     private double getPos() {
         double position = turret.getPosition(); // OOooOOOOOOOOOO
-        double servoAngle = (position - 0.5) * 360.0;
-        return servoAngle * GEAR_RATIO; // i want taco bell
+        return Math.toDegrees((position - Constants.TURRETS.CENTER) / Constants.TURRETS.PPR); // i want taco bell
     }
     public double getAngle() {
-        return ((double) -encoder.getCurrentPosition() / 4000) * 360.0 * (20.0 / 83.0);
+        return -encoder.getCurrentPosition() * 360.0 / Constants.TURRETS.CPR;
+    }
+    private boolean isReachable(double angle) {
+        double position = Constants.TURRETS.CENTER + Constants.TURRETS.PPR * Math.toRadians(angle);
+        return position >= 0 && position <= 1;
     }
     private double wrapDegrees(double angle) { // lalalalaa
         double min = Constants.TURRETS.WRAP_MIN_DEG;
@@ -97,9 +100,9 @@ public class TurretSS {
     public String telemetry() {
         Pose robot = follower.pose();
         double heading = robot.heading();
-        int ticks = (int) getAngle();
-        double actual = (ticks / 4000.0) * 360.0 * (20.0 / 83.0);
-        double target = getPos();
+        int ticks = encoder.getCurrentPosition();
+        double actual = getAngle();
+        double target = targetAngle;
         double turretX = robot.x()
                 + offsetX * Math.cos(heading)
                 - offsetY * Math.sin(heading);
@@ -111,15 +114,19 @@ public class TurretSS {
                 "===== Turret Telemetry =====\n" +
                         "-- Positions --\n" +
                         "Current angle: %.2f deg\n" +
+                        "Target angle: %.2f deg\n" +
                         "Commanded angle: %.2f deg\n" +
                         "Error: %.2f deg\n" +
                         "Servo position: %.4f\n" +
                         "Encoder: %d ticks\n" +
                         "-- Values --\n" +
                         "Status: %s\n" +
-                        "Gear ratio: %.4f\n" +
+                        "Reachable: %b\n" +
+                        "Center: %.4f\n" +
+                        "PPR: %.8f\n" +
+                        "CPR: %.2f\n" +
                         "Minimum change: %.2f deg\n" +
-                        "Alignment tolerance: 15 deg\n" +
+                        "Alignment tolerance: %.2f deg\n" +
                         "Offset X: %.2f\n" +
                         "Offset Y: %.2f\n" +
                         "-- Robot Pose --\n" +
@@ -131,12 +138,17 @@ public class TurretSS {
                         "Y: %.2f\n",
                 actual,
                 target,
+                getPos(),
                 error,
                 turret.getPosition(),
                 ticks,
                 status,
-                GEAR_RATIO,
+                isReachable(target),
+                Constants.TURRETS.CENTER,
+                Constants.TURRETS.PPR,
+                Constants.TURRETS.CPR,
                 Constants.TURRETS.MIN_CHANGE_DEG,
+                Constants.TURRETS.TOLERANCE_DEG,
                 offsetX,
                 offsetY,
                 robot.x(),

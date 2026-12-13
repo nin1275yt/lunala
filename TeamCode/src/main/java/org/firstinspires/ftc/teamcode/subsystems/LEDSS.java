@@ -10,6 +10,7 @@ public class LEDSS {
     private final Servo led;
     private final DigitalChannel red, green;
     private final boolean servo;
+    private enums.DEBUG_LED lastColor;
     public LEDSS(Servo led) {
         this.led = led;
         this.red = null;
@@ -31,12 +32,14 @@ public class LEDSS {
             green.setMode(DigitalChannel.Mode.OUTPUT);
             red.setState(false);
             green.setState(false);
+            lastColor = enums.DEBUG_LED.AMBER;
         }
     }
     public void setColor(double color) {
         led.setPosition(color);
     }
     public void setColor(enums.DEBUG_LED color) {
+        if (lastColor == color) return;
         if (color == enums.DEBUG_LED.AMBER) {
             red.setState(false);
             green.setState(false);
@@ -53,5 +56,6 @@ public class LEDSS {
             red.setState(true);
             green.setState(true);
         }
+        lastColor = color;
     }
 }

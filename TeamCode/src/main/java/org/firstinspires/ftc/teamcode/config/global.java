@@ -11,6 +11,6 @@ import org.firstinspires.ftc.ftccommon.external.OnCreateEventLoop;
 public class global {
     @OnCreateEventLoop
     public static void configure(Context context, FtcEventLoop ftcEventLoop) {
-        BulkCachingSettings.defaultMode = LynxModule    .BulkCachingMode.AUTO;
+        BulkCachingSettings.defaultMode = LynxModule.BulkCachingMode.AUTO;
     }
 }
