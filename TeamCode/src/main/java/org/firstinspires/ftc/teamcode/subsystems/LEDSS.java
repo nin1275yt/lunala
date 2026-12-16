@@ -45,12 +45,12 @@ public class LEDSS {
             green.setState(false);
         }
         if (color == enums.DEBUG_LED.RED) {
-            red.setState(false);
-            green.setState(true);
-        }
-        if (color == enums.DEBUG_LED.GREEN) {
             red.setState(true);
             green.setState(false);
+        }
+        if (color == enums.DEBUG_LED.GREEN) {
+            red.setState(false);
+            green.setState(true);
         }
         if (color == enums.DEBUG_LED.OFF) {
             red.setState(true);

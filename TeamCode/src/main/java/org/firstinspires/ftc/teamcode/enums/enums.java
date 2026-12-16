@@ -29,4 +29,10 @@ public class enums {
         GREEN,
         OFF
     }
+    public enum DEBUG_LED_STATUS {
+        CHRISTMAS,
+        FLASH_GREEN,
+        FLASH_RED,
+        FLASH_AMBER
+    }
 }

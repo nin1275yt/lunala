@@ -32,30 +32,26 @@ public class Constants {
         public static InterpLUT shooterLUT() {
             InterpLUT lut = new InterpLUT();
             lut.add(0, idle);
-            lut.add(42, 1020);
-            lut.add(45, 1040);
+            lut.add(44, 1000);
             lut.add(50, 1060);
             lut.add(53.5, 1080);
-            lut.add(55, 1090);
-            lut.add(60, 1110);
-            lut.add(65, 1115);
-            lut.add(76.5, 1140);
-            lut.add(94, 1210);
+            lut.add(57.5, 1100);
+            lut.add(60, 1140);
+            lut.add(65, 1140);
+            lut.add(73, 1140);
             lut.createLUT();
             return lut;
         }
         public static InterpLUT hoodLUT() {
             InterpLUT lut = new InterpLUT();
             lut.add(0, 0.0);
-            lut.add(42, 0.0);
-            lut.add(45, 0.0);
-            lut.add(50, 0.2);
-            lut.add(53.5, 0.45);
-            lut.add(55, 0.45);
-            lut.add(60, 0.5);
-            lut.add(65, 0.65);
-            lut.add(76.5, 0.8);
-            lut.add(94, 1);
+            lut.add(44, 0.0);
+            lut.add(50, 0.3);
+            lut.add(53.5, 0.4);
+            lut.add(57.5, 0.6);
+            lut.add(60, 0.95);
+            lut.add(65, 1.0);
+            lut.add(73, 1.0);
             lut.createLUT();
             return lut;
         }
@@ -69,31 +65,37 @@ public class Constants {
     @Configurable
     public static class NECTAR {
         public static Tune.ShooterCoefficients tune = new Tune.ShooterCoefficients(
-                0,
-                0,
-                0
+                0.00327,
+                0.00042092,
+                0.1717
         );
         public static double turret_offset = 0;
         public static double shooter_offset = 0;
         public static InterpLUT shooterLUT() {
             InterpLUT lut = new InterpLUT();
             lut.add(0, idle);
-            lut.add(0001, idle);
-            lut.add(0002, idle);
-            lut.add(0003, idle);
-            lut.add(0004, idle);
-            lut.add(0005, idle);
+            lut.add(44.0, 1300);
+            lut.add(50.0, 1240);
+            lut.add(53.5, 1260);
+            lut.add(55.5, 1280);
+            lut.add(57.0, 1300);
+            lut.add(60.5, 1280);
+            lut.add(61.5, 1300);
+            lut.add(65.5, 1340);
             lut.createLUT();
             return lut;
         }
         public static InterpLUT hoodLUT() {
             InterpLUT lut = new InterpLUT();
             lut.add(0, 0.0);
-            lut.add(0001, 0.0);
-            lut.add(0002, 0.0);
-            lut.add(0003, 0.0);
-            lut.add(0004, 0.0);
-            lut.add(0005, 0.0);
+            lut.add(44.0, 0.2);
+            lut.add(50.0, 0.2);
+            lut.add(53.5, 0.3);
+            lut.add(55.5, 0.3);
+            lut.add(57.0, 0.4);
+            lut.add(60.5, 0.3);
+            lut.add(61.5, 0.5);
+            lut.add(65.5, 0.7);
             lut.createLUT();
             return lut;
         }
@@ -115,8 +117,8 @@ public class Constants {
                 0.5
         };
         public static double INIT = 1;
-        public static double IDLE = 0.5;
-        public static double DOWN = 0;
+        public static double IDLE = 0.78;
+        public static double DOWN = 0.05;
     }
     @Configurable
     public static class STOPPER {
@@ -137,10 +139,10 @@ public class Constants {
     public static class POSES {
         public static final PolygonZone BOTTOM_ZONE = new PolygonZone(new Point(70.5, 35), 141, 70);
         public static final Pose[] startPoses = {
-                new Pose(8.2,132.4,Math.toRadians(270)), // top red
-                new Pose(85.4,133.5,Math.toRadians(0)), // top blue
-                new Pose(54.7,8.2,Math.toRadians(180)), // bottom red
-                new Pose(133.7,9,Math.toRadians(90)), // bottom blue
+                new Pose(8.3,86.2,Math.toRadians(0)), // top red
+                new Pose(86.5,133.3,Math.toRadians(0)), // top blue
+                new Pose(54.9,8.2,Math.toRadians(180)), // bottom red
+                new Pose(133.2,55.1,Math.toRadians(180)), // bottom blue
         };
         public static final Pose[] targets = {
                 new Pose(57,80), // top red

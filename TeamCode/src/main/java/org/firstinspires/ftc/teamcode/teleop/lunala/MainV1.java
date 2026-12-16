@@ -38,7 +38,7 @@ public class MainV1 extends OpMode {
     private Caching.CachingDcMotorEx intake, transfer;
     private Caching.CachingServo stopper, flower;
     private Follower follower;
-    private DigitalChannel bb, c1, c2;
+    private DigitalChannel bb, cL, cR;
     TelemetryM telemetryM;
     private final Prompter prompter = new Prompter(this);
     // subsystems
@@ -50,9 +50,10 @@ public class MainV1 extends OpMode {
     TurretSS pollenTS;
     TurretSS nectarTS;
     // vars
-    private Pose target;
+    private Pose target;  // code codeocoocc di0d-f
     private enums.ALLIANCE alliance;
     private enums.STARTING_POS startPos;
+    private enums.DEBUG_LED_STATUS debug_led_status;
     private final PolygonZone robotZone = new PolygonZone(18, 18);
     private final Timer loop = new Timer();
     private final Timer flash = new Timer();
@@ -85,8 +86,8 @@ public class MainV1 extends OpMode {
         // sensors
         follower = org.firstinspires.ftc.teamcode.pedro.Constants.create(hardwareMap);
         bb = hardwareMap.get(DigitalChannel.class, "bb");
-        c1 = hardwareMap.get(DigitalChannel.class, "c1");
-        c2 = hardwareMap.get(DigitalChannel.class, "c2");
+        cL = hardwareMap.get(DigitalChannel.class, "cL");
+        cR = hardwareMap.get(DigitalChannel.class, "cR");
         GoBildaPinpointDriver pinpoint = hardwareMap.get(GoBildaPinpointDriver.class, "pinpoint");
         MultipleTelemetry telemetry = new MultipleTelemetry(this.telemetry, PanelsTelemetry.INSTANCE.getFtcTelemetry());
         telemetryM = new TelemetryM(telemetry, debug);
@@ -178,7 +179,9 @@ public class MainV1 extends OpMode {
         flower.setPosition(Constants.FLOWER.IDLE);
         debugR.setColor(enums.DEBUG_LED.RED);
         debugL.setColor(enums.DEBUG_LED.GREEN);
-        lastReady = false;
+        pollenTS.resetEncoders();
+        nectarTS.resetEncoders();
+        lastReady = false;  //  im hungry
         telemetryTimer.reset();
         loop.reset();
     }
@@ -195,7 +198,7 @@ public class MainV1 extends OpMode {
         boolean full = false;
         // updates
         profiler.reset();
-        follower.update();
+        follower.update();  //  strawberry loendafe
         double followerMs = profiler.milliseconds();
         profiler.reset();
         pollenSS.update(follower);
@@ -244,13 +247,15 @@ public class MainV1 extends OpMode {
         double driveMs = profiler.milliseconds();
         // commands
         if (FLOWER) {
-            if (flower.getPosition() == Constants.FLOWER.IDLE) flower.setPosition(Constants.FLOWER.DOWN);
+            if (Math.abs(flower.getPosition() - Constants.FLOWER.IDLE) < 0.001) flower.setPosition(Constants.FLOWER.DOWN);
             else flower.setPosition(Constants.FLOWER.IDLE);
         }
         // if turret or shooter unaligned then do not shoot
-        stopper.setPosition(FEED && ready
+        stopper.setPosition(OUTTAKE ?
+                Constants.STOPPER.OPEN
+                : (FEED && ready
                 ? Constants.STOPPER.OPEN
-                : Constants.STOPPER.CLOSE);
+                   : Constants.STOPPER.CLOSE));
         if ((INTAKE && !full) || (FEED && ready)) {
             intake.setPower(1);
             transfer.setPower(1);
@@ -259,7 +264,7 @@ public class MainV1 extends OpMode {
             transfer.setPower(-1);
         } else {
             intake.setPower(0);
-            transfer.setPower(0);
+            transfer.setPower(0);  // #bye
         }
         // align
         if (ALIGN) {
@@ -302,6 +307,7 @@ public class MainV1 extends OpMode {
         // debug leds
         if (pollenSS.getStatus().equals(enums.shooter.ERROR) || nectarSS.getStatus().equals(enums.shooter.ERROR)) {
             // flash amber
+            debug_led_status = enums.DEBUG_LED_STATUS.FLASH_AMBER;
             if (flash.milliseconds() > 400) {
                 flash.reset();
             } else if (flash.milliseconds() > 200) {
@@ -311,10 +317,11 @@ public class MainV1 extends OpMode {
                 debugR.setColor(enums.DEBUG_LED.OFF);
                 debugL.setColor(enums.DEBUG_LED.OFF);
             }
-        } else if (flower.getPosition() == Constants.FLOWER.DOWN) {
+        } else if (Math.abs(flower.getPosition() - Constants.FLOWER.DOWN) < 0.001) {
             // flash red
+            debug_led_status = enums.DEBUG_LED_STATUS.FLASH_RED;
             if (flash.milliseconds() > 400) {
-                flash.reset();
+                flash.reset();  // hi
             } else if (flash.milliseconds() > 200) {
                 debugR.setColor(enums.DEBUG_LED.RED);
                 debugL.setColor(enums.DEBUG_LED.RED);
@@ -324,6 +331,7 @@ public class MainV1 extends OpMode {
             }
         } else if (follower.holding()) {
             // flash green
+            debug_led_status = enums.DEBUG_LED_STATUS.FLASH_GREEN;
             if (flash.milliseconds() > 500) {
                 flash.reset();
             } else if (flash.milliseconds() > 250) {
@@ -335,6 +343,7 @@ public class MainV1 extends OpMode {
             }
         } else {
             // christmas
+            debug_led_status = enums.DEBUG_LED_STATUS.CHRISTMAS;
             if (flash.milliseconds() > 800) {
                 flash.reset();
             } else if (flash.milliseconds() > 400) {
@@ -351,10 +360,12 @@ public class MainV1 extends OpMode {
         if (telemetryTimer.milliseconds() >= 100) {
             telemetryM.addLine("LUNALA Team 35707");
             telemetryM.addData("Loop Time (ms)", loopMs);
-            if (debug) {
+            if (debug) {  // david ur a loser  nugget
                 telemetryM.addLine(true, "------DEBUG------");
                 telemetryM.addData(true, "Follower:", follower.pose());
                 telemetryM.addData(true, "stopper", stopper.getPosition());
+                telemetryM.addData(true, "flower", flower.getPosition());
+                telemetryM.addData(true, "debug leds status", debug_led_status);
                 telemetryM.addData(true, "Follower ms", followerMs);
                 telemetryM.addData(true, "Drive ms", driveMs);
                 telemetryM.addData(true, "Pollen shooter ms", pollenSSMs);
