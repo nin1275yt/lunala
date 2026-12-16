@@ -30,8 +30,7 @@ public class TurretSS {
     private void init() {
         turret.setPosition(Constants.TURRETS.CENTER); // hi
         lastPosition = Constants.TURRETS.CENTER;
-        encoder.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
-        encoder.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        resetEncoders();
         status = enums.turret.ZERO;
     }
     public void update(Follower follower) {
@@ -49,6 +48,10 @@ public class TurretSS {
     }
     public void align(Pose target) {
         this.setPos(getAngle(target));
+    }
+    public void resetEncoders() {
+        encoder.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+        encoder.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
     }
     private double getAngle(Pose target) {
         Pose robot = follower.pose();

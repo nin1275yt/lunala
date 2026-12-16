@@ -10,9 +10,11 @@ import com.qualcomm.robotcore.hardware.Servo;
 public class servoTester extends LinearOpMode {
     public static double pos = 0;
     public static String name = "hoodN";
+    public static Double[] limits = {0.0, 1.0};
     @Override
     public void runOpMode() {
         Servo servo = hardwareMap.get(Servo.class, name);
+        servo.scaleRange(limits[0], limits[1]);
         waitForStart();
         if (isStopRequested()) return;
         while (opModeIsActive()) {
