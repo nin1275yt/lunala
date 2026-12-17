@@ -7,6 +7,7 @@ import com.seattlesolvers.solverslib.util.InterpLUT;
 import com.skeletonarmy.marrow.zones.Point;
 import com.skeletonarmy.marrow.zones.PolygonZone;
 
+import org.firstinspires.ftc.teamcode.enums.enums;
 import org.firstinspires.ftc.teamcode.utils.Tune;
 
 public class Constants {
@@ -154,6 +155,7 @@ public class Constants {
     @Configurable
     public static class AUTO {
         public static Pose lastPose = null;
+        public static enums.ALLIANCE alliance = null;
     }
     @Configurable
     public static class TURRETS {

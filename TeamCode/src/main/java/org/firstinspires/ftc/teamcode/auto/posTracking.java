@@ -6,25 +6,27 @@ import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.eventloop.opmode.Utility;
 
-import org.firstinspires.ftc.teamcode.pedro.Constants;
 import org.firstinspires.ftc.teamcode.utils.MultipleTelemetry;
 import org.firstinspires.ftc.teamcode.utils.TelemetryM;
+import org.firstinspires.ftc.teamcode.config.lunala.Constants;
 
 
 @Configurable
-@Autonomous(name = "Position tracking odometry", group = "tools_ftc35707")
+@Utility(name = "Position tracking odometry")
 public class posTracking extends OpMode {
-    public static double startPosX = 18;
-    public static double startPosY = 119;
-    public static double startPosRotation = 144;
+    public static int index = 1;
+    public static double startPosX = Constants.POSES.startPoses[index].x();
+    public static double startPosY = Constants.POSES.startPoses[index].y();
+    public static double startPosRotation = Math.toDegrees(Constants.POSES.startPoses[index].heading());
     private final Pose startPos = new Pose(startPosX, startPosY, Math.toRadians(startPosRotation)); // start Pos
     private Follower follower;
     static TelemetryM telemetryM;
 
     @Override
     public void init() {
-        follower = Constants.create(hardwareMap);
+        follower = org.firstinspires.ftc.teamcode.pedro.Constants.create(hardwareMap);
         follower.setPose(startPos);
         MultipleTelemetry telemetry = new MultipleTelemetry(this.telemetry, PanelsTelemetry.INSTANCE.getFtcTelemetry());
         telemetryM = new TelemetryM(telemetry, false);

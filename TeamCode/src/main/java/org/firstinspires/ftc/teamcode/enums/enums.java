@@ -35,4 +35,8 @@ public class enums {
         FLASH_RED,
         FLASH_AMBER
     }
+    public enum AUTO {
+        TWO_TIP,
+        THREE_TIP
+    }
 }

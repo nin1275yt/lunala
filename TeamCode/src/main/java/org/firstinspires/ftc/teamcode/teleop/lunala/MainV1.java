@@ -124,6 +124,8 @@ public class MainV1 extends OpMode {
         nectarSS.setLUT(Constants.NECTAR.shooterLUT(), Constants.NECTAR.hoodLUT());
         stopper.setPosition(Constants.STOPPER.CLOSE);
         if (Constants.AUTO.lastPose != null) {
+            follower.setPose(Constants.AUTO.lastPose);
+            alliance = Constants.AUTO.alliance;
             telemetryM.addLine("LUNALA Team 35707");
             telemetryM.addLine(true, "INIT DONE!");
             telemetryM.addData(true, "Alliance", "auto");
