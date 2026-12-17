@@ -21,6 +21,7 @@ public class ShooterSS {
     private enums.shooter status;
     private InterpLUT veloLUT, hoodLUT;
     private double distance = Double.NaN;
+    private double currentVelocity;
     private final double offsetX;
     private final double offsetY;
     private double offset;
@@ -58,7 +59,9 @@ public class ShooterSS {
     }
     public void updateShooter(double targetVel) {
         if (status == enums.shooter.ERROR) return;
-        double currentVel = motor.getVelocity();
+        updateShooter(targetVel, motor.getVelocity());
+    }
+    private void updateShooter(double targetVel, double currentVel) {
         if (!Double.isFinite(currentVel) || !Double.isFinite(targetVel)) {
             encoderError = !Double.isFinite(currentVel);
             emergencyStop();
@@ -94,19 +97,19 @@ public class ShooterSS {
         if (status == enums.shooter.ERROR) return;
         // target velocity
         if (!aligning) targetVelocity = idle;
+        currentVelocity = motor.getVelocity();
         // motor check
-        if (isMotorDead()) {
+        if (isMotorDead(currentVelocity)) {
             emergencyStop();
             return;
         }
         // update shooter controller
-        updateShooter(targetVelocity);
+        updateShooter(targetVelocity, currentVelocity);
         if (status == enums.shooter.ERROR) return;
-        double current = motor.getVelocity();
-        double error = Math.abs(targetVelocity - current);
+        double error = Math.abs(targetVelocity - currentVelocity);
         // status
         if (targetVelocity == 0) {
-            if (Math.abs(current) < VELOCITY_TOLERANCE)
+            if (Math.abs(currentVelocity) < VELOCITY_TOLERANCE)
                 status = enums.shooter.ZERO;
             else
                 status = motor.getZeroPowerBehavior() == DcMotor.ZeroPowerBehavior.BRAKE
@@ -148,14 +151,12 @@ public class ShooterSS {
         failTime = 0;
         if (status != enums.shooter.ERROR) status = idle == 0 ? enums.shooter.FLOATING : enums.shooter.IDLE;
     }
-    private boolean isMotorDead() {
-        double current = motor.getCurrent(CurrentUnit.AMPS);
-        double velocity = motor.getVelocity();
+    private boolean isMotorDead(double velocity) {
         boolean stopped = Math.abs(velocity) < MIN_FEEDBACK_VELOCITY && Math.abs(targetVelocity) > MIN_MONITORED_TARGET;
         if (stopped) {
             if (failTime == 0) failTime = System.currentTimeMillis();
             if (System.currentTimeMillis() - failTime >= FAILURE_TIMEOUT) {
-                motorError = current < 0.1;
+                motorError = motor.getCurrent(CurrentUnit.AMPS) < 0.1;
                 encoderError = !motorError;
             }
         } else {
@@ -204,6 +205,15 @@ public class ShooterSS {
     }
     public double getTargetVelocity() {
         return targetVelocity;
+    }
+    public double getCurrentVelocity() {
+        return currentVelocity;
+    }
+    public double getTargetHood() {
+        return targetHood;
+    }
+    public double getDistance() {
+        return distance;
     }
     public String telemetry() {
         double currentVelocity = motor.getVelocity();

@@ -37,6 +37,7 @@ import java.util.Map;
 
 import static com.pedropathing.ivy.Scheduler.schedule;
 import static com.pedropathing.ivy.commands.Commands.conditional;
+import static com.pedropathing.ivy.commands.Commands.infinite;
 import static com.pedropathing.ivy.commands.Commands.instant;
 import static com.pedropathing.ivy.commands.Commands.waitMs;
 import static com.pedropathing.ivy.commands.Commands.waitUntil;
@@ -51,13 +52,15 @@ public class auto extends OpMode {
     private DcMotorEx shooterP, shooterN;
     private Caching.CachingDcMotorEx intake, transfer;
     private Caching.CachingServo stopper, flower;
-    private DigitalChannel bb, cL, cR;
     TelemetryM telemetryM;
     private final PolygonZone robotZone = new PolygonZone(18, 18);
     private Pose target;
     private final Map<LynxModule, LynxModule.BulkCachingMode> hubs = new LinkedHashMap<>();
     private final Prompter prompter = new Prompter(this);
     private final Timer flash = new Timer();
+    private final Timer loopTime = new Timer();
+    private final Timer telemetryTimer = new Timer();
+    private final Timer shotReadyTime = new Timer();
 
     // subsystems
     LEDSS ledss, debugR, debugL;
@@ -68,6 +71,13 @@ public class auto extends OpMode {
     private enums.STARTING_POS startPos;
     private enums.AUTO auto;
     private boolean christmas = false;
+    private boolean aligning;
+    private boolean running;
+    private boolean pollenOnly;
+    private boolean parkOnly;
+    private boolean feeding;
+    private int shotNumber;
+    private String shotStatus = "Waiting";
     public static boolean debug = true;
 
     // blue top two tip
@@ -77,6 +87,10 @@ public class auto extends OpMode {
     private final Pose blueTopShoot2 = poseFactory.of(105.5, 15.5, 217);
     private final Pose blueTopFlower = poseFactory.of(93.5, 11.8, 270);
     private final Pose blueTopPark = poseFactory.of(126, 29, 223);
+
+    // loading zone waypoints, with heading taken from the selected start pose
+    private final Pose redTopPark = poseFactory.of(15.4, 112.5, 0);
+    private final Pose blueBottomPark = poseFactory.of(126, 29, 180);
 
     @Override
     public void init() {
@@ -103,10 +117,6 @@ public class auto extends OpMode {
 
         // sensors and telemetry
         follower = org.firstinspires.ftc.teamcode.pedro.Constants.create(hardwareMap);
-        bb = hardwareMap.get(DigitalChannel.class, "bb");
-        cL = hardwareMap.get(DigitalChannel.class, "cL");
-        cR = hardwareMap.get(DigitalChannel.class, "cR");
-        bb.setMode(DigitalChannel.Mode.INPUT);
         MultipleTelemetry telemetry = new MultipleTelemetry(
                 this.telemetry, PanelsTelemetry.INSTANCE.getFtcTelemetry());
         telemetryM = new TelemetryM(telemetry, debug);
@@ -140,10 +150,9 @@ public class auto extends OpMode {
                 3.53, 0, Constants.NECTAR.turret_offset);
 
         // init positions
-        pollenSS.setIdle(900);
-        nectarSS.setIdle(900);
-        // pollenSS.setOffset(5);
-        // nectarSS.setOffset(5);
+        pollenOnly = Constants.TELEOP.pollenOnly;
+        pollenSS.setIdle(Constants.POLLEN.idle);
+        nectarSS.setIdle(pollenOnly ? 0 : Constants.NECTAR.idle);
         pollenSS.setLUT(Constants.POLLEN.shooterLUT(), Constants.POLLEN.hoodLUT());
         nectarSS.setLUT(Constants.NECTAR.shooterLUT(), Constants.NECTAR.hoodLUT());
         intake.setPower(0);
@@ -158,8 +167,10 @@ public class auto extends OpMode {
                         enums.ALLIANCE.RED, enums.ALLIANCE.BLUE))
                 .prompt("start_pos", new OptionPrompt<>("Starting Position",
                         enums.STARTING_POS.TOP, enums.STARTING_POS.BOTTOM))
-                .prompt("auto", new OptionPrompt<>("Select Auto",
-                        enums.AUTO.TWO_TIP, enums.AUTO.THREE_TIP))
+                .prompt("auto", () -> {
+                    if (parkOnlySelected(prompter.get("alliance"), prompter.get("start_pos"))) return null;
+                    return new OptionPrompt<>("Select Auto", enums.AUTO.TWO_TIP, enums.AUTO.THREE_TIP);
+                })
                 .onComplete(this::onPromptsComplete);
 
         for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
@@ -189,11 +200,12 @@ public class auto extends OpMode {
     public void onPromptsComplete() {
         alliance = prompter.get("alliance");
         startPos = prompter.get("start_pos");
-        auto = prompter.get("auto");
+        parkOnly = parkOnlySelected(alliance, startPos);
+        if (!parkOnly) auto = prompter.get("auto");
 
         int index = startPos == enums.STARTING_POS.TOP ? 0 : 2;
         if (alliance == enums.ALLIANCE.BLUE) index++;
-        follower.setPose(blueTopTwoTip() ? blueTopStart : Constants.POSES.startPoses[index]);
+        follower.setPose(twoTipSelected() ? twoTipPose(blueTopStart) : Constants.POSES.startPoses[index]);
 
         flash.reset();
         christmas = true;
@@ -202,26 +214,27 @@ public class auto extends OpMode {
         telemetryM.addLine("INIT DONE!");
         telemetryM.addData("Alliance", alliance);
         telemetryM.addData("Starting pos", startPos);
-        telemetryM.addData("Auto", auto);
+        telemetryM.addData("Auto", parkOnly ? "Park Only" : auto);
         telemetryM.addData("follower", follower.pose());
-        telemetryM.addLine(pollenSS.telemetry());
-        telemetryM.addLine(nectarSS.telemetry());
-        telemetryM.addLine(pollenTS.telemetry());
-        telemetryM.addLine(nectarTS.telemetry());
-        telemetryM.addData("Route", blueTopTwoTip() ? "Blue Top Two Tip" : "No route configured");
+        telemetryM.addData("Route", parkOnly
+                ? (alliance == enums.ALLIANCE.RED ? "Red Top Park Only" : "Blue Bottom Park Only")
+                : twoTipSelected()
+                ? (alliance == enums.ALLIANCE.RED ? "Red Bottom Two Tip" : "Blue Top Two Tip")
+                : "No route configured");
+        if (!parkOnly) telemetryM.addData("Shooters", pollenOnly ? "Pollen" : "Pollen + Nectar");
         telemetryM.update();
     }
 
     @Override
     public void start() {
-        if (alliance == null || startPos == null || auto == null) {
-            telemetryM.addLine("Complete all three INIT selections before pressing Start.");
+        if (alliance == null || startPos == null || (!parkOnly && auto == null)) {
+            telemetryM.addLine("Complete the INIT selections before pressing Start.");
             telemetryM.update();
             requestOpModeStop();
             return;
         }
 
-        if (!blueTopTwoTip()) {
+        if (!parkOnly && !twoTipSelected()) {
             telemetryM.addLine("No route configured for this selection.");
             telemetryM.update();
             requestOpModeStop();
@@ -233,36 +246,110 @@ public class auto extends OpMode {
         debugR.setColor(enums.DEBUG_LED.RED);
         debugL.setColor(enums.DEBUG_LED.GREEN);
 
-        schedule(blueTopTwoTipRoutine());
+        if (!parkOnly) {
+            pollenTS.resetEncoders();
+            if (!pollenOnly) nectarTS.resetEncoders();
+        }
+        loopTime.reset();
+        telemetryTimer.reset();
+        running = true;
+        schedule(parkOnly ? parkOnlyRoutine() : twoTipRoutine());
     }
 
     @Override
     public void loop() {
-        if (!blueTopTwoTip()) return;
+        if (!running) return;
+        double loopMs = loopTime.milliseconds();
+        loopTime.reset();
         for (LynxModule hub : hubs.keySet()) hub.clearBulkCache();
 
         follower.update();
+        if (parkOnly) {
+            Scheduler.execute();
+            return;
+        }
+        if (aligning) {
+            Pose pose = follower.pose();
+            robotZone.setPosition(pose.x(), pose.y());
+            robotZone.setRotation(pose.heading());
+            int index = robotZone.isInside(Constants.POSES.BOTTOM_ZONE) ? 2 : 0;
+            target = Constants.POSES.targets[alliance == enums.ALLIANCE.RED ? index : index + 1];
+
+            pollenSS.setOffset(Constants.POLLEN.shooter_offset);
+            pollenTS.setOffset(Constants.POLLEN.turret_offset);
+            pollenSS.align(target);
+            pollenTS.align(target);
+            pollenTS.update(follower);
+            if (!pollenOnly) {
+                nectarSS.setOffset(Constants.NECTAR.shooter_offset);
+                nectarTS.setOffset(Constants.NECTAR.turret_offset);
+                nectarSS.align(target);
+                nectarTS.align(target);
+                nectarTS.update(follower);
+            }
+        }
         pollenSS.update(follower);
-        pollenTS.update(follower);
-        nectarSS.update(follower);
-        nectarTS.update(follower);
-        robotZone.setPosition(follower.pose().x(), follower.pose().y());
-        robotZone.setRotation(follower.pose().heading());
-        if (robotZone.isInside(Constants.POSES.BOTTOM_ZONE)) target = alliance == enums.ALLIANCE.RED ? Constants.POSES.targets[2] : Constants.POSES.targets[3];
-        else target = alliance == enums.ALLIANCE.RED ? Constants.POSES.targets[0] : Constants.POSES.targets[1];
-        pollenTS.align(target);
-        nectarTS.align(target);
+        if (!pollenOnly) nectarSS.update(follower);
 
         Scheduler.execute();
+        if (debug && telemetryTimer.milliseconds() >= 200) {
+            telemetryM.addData("Loop Time (ms)", loopMs);
+            telemetryM.addData("Shot", shotNumber + " - " + shotStatus);
+            telemetryM.addData("Feeding", feeding);
+            telemetryM.addData("Pose", follower.pose());
+            telemetryM.addData("Target", target);
+            addShotTelemetry("Pollen", pollenSS, pollenTS);
+            if (!pollenOnly) addShotTelemetry("Nectar", nectarSS, nectarTS);
+            telemetryM.update();
+            telemetryTimer.reset();
+        }
     }
 
-    private boolean blueTopTwoTip() {
-        return alliance == enums.ALLIANCE.BLUE
-                && startPos == enums.STARTING_POS.TOP
-                && auto == enums.AUTO.TWO_TIP;
+    private void addShotTelemetry(String name, ShooterSS shooter, TurretSS turret) {
+        telemetryM.addData(name + " Target (ticks/sec)", shooter.getTargetVelocity());
+        telemetryM.addData(name + " Actual (ticks/sec)", shooter.getCurrentVelocity());
+        telemetryM.addData(name + " Hood", shooter.getTargetHood());
+        telemetryM.addData(name + " Distance (in)", shooter.getDistance());
+        telemetryM.addData(name + " Turret", turret.getStatus());
     }
 
-    private Command blueTopTwoTipRoutine() {
+    private boolean parkOnlySelected(enums.ALLIANCE side, enums.STARTING_POS position) {
+        return (side == enums.ALLIANCE.RED && position == enums.STARTING_POS.TOP)
+                || (side == enums.ALLIANCE.BLUE && position == enums.STARTING_POS.BOTTOM);
+    }
+
+    private Command parkOnlyRoutine() {
+        boolean red = alliance == enums.ALLIANCE.RED;
+        Pose start = Constants.POSES.startPoses[red ? 0 : 3];
+        Pose park = red ? redTopPark : blueBottomPark;
+        return followAtSpeed(follower, Paths.line(start, park).constant(start), 0.35);
+    }
+
+    private boolean twoTipSelected() {
+        return auto == enums.AUTO.TWO_TIP
+                && ((alliance == enums.ALLIANCE.BLUE && startPos == enums.STARTING_POS.TOP)
+                || (alliance == enums.ALLIANCE.RED && startPos == enums.STARTING_POS.BOTTOM));
+    }
+
+    private Pose twoTipPose(Pose bluePose) {
+        if (alliance == enums.ALLIANCE.BLUE) return bluePose;
+        Pose redStart = Constants.POSES.startPoses[2];
+        // Rotate the Blue Top route 180 degrees around the midpoint of the two starts.
+        double heading = (bluePose.heading() + Math.PI) % (2 * Math.PI);
+        if (heading < 0) heading += 2 * Math.PI;
+        return new Pose(
+                redStart.x() + (blueTopStart.x() - bluePose.x()),
+                redStart.y() + (blueTopStart.y() - bluePose.y()),
+                heading);
+    }
+
+    private Command twoTipRoutine() {
+        Pose start = twoTipPose(blueTopStart);
+        Pose shoot1Intake = twoTipPose(blueTopShoot1Intake);
+        Pose shoot2 = twoTipPose(blueTopShoot2);
+        Pose flowerPose = twoTipPose(blueTopFlower);
+        Pose park = twoTipPose(blueTopPark);
+
         return sequential(
                 // shoot and go intake
                 instant(() -> flower.setPosition(Constants.FLOWER.DOWN)),
@@ -270,61 +357,87 @@ public class auto extends OpMode {
                 shoot(),
                 instant(() -> flower.setPosition(Constants.FLOWER.IDLE)),
                 instant(this::startIntake),
-                followAtSpeed(follower, Paths.line(blueTopStart, blueTopShoot1Intake)
-                        .constant(blueTopShoot1Intake), 0.5),
+                followAtSpeed(follower, Paths.line(start, shoot1Intake)
+                        .constant(shoot1Intake), 0.5),
                 waitMs(800),
                 instant(this::stopIntake),
                 // move to shoot 2
                 instant(this::alignShooters),
-                followAtSpeed(follower, Paths.line(blueTopShoot1Intake, blueTopShoot2)
-                        .linear(blueTopShoot1Intake, blueTopShoot2), 1),
+                followAtSpeed(follower, Paths.line(shoot1Intake, shoot2)
+                        .linear(shoot1Intake, shoot2), 1),
                 instant(() -> flower.setPosition(Constants.FLOWER.DOWN)),
                 shoot(),
                 // move to flower
                 instant(this::startIntake),
-                followAtSpeed(follower, Paths.line(blueTopShoot2, blueTopFlower)
-                        .linear(blueTopShoot2, blueTopFlower), 0.8),
+                followAtSpeed(follower, Paths.line(shoot2, flowerPose)
+                        .linear(shoot2, flowerPose), 0.8),
                 waitMs(800),
                 instant(this::stopIntake),
                 // move to shoot 3
                 instant(this::alignShooters),
-                followAtSpeed(follower, Paths.line(blueTopFlower, blueTopShoot2)
-                        .linear(blueTopFlower, blueTopShoot2), 1),
+                followAtSpeed(follower, Paths.line(flowerPose, shoot2)
+                        .linear(flowerPose, shoot2), 1),
                 instant(() -> flower.setPosition(Constants.FLOWER.IDLE)),
                 shoot(),
                 // park
-                follow(follower, Paths.line(blueTopShoot2, blueTopPark)
-                        .linear(blueTopShoot2, blueTopPark))
+                follow(follower, Paths.line(shoot2, park)
+                        .linear(shoot2, park))
         );
     }
 
     private void alignShooters() {
-        pollenSS.align(target);
-        nectarSS.align(target);
+        aligning = true;
+    }
+
+    private boolean turretReady(TurretSS turret) {
+        return turret.getStatus() == enums.turret.ALIGNED || turret.getStatus() == enums.turret.ZERO;
     }
 
     private boolean shootersReady() {
-        return pollenSS.isReady() && nectarSS.isReady();
+        return pollenSS.isReady() && turretReady(pollenTS)
+                && (pollenOnly || (nectarSS.isReady() && turretReady(nectarTS)));
+    }
+
+    private boolean shotSettled() {
+        if (!shootersReady()) {
+            shotReadyTime.reset();
+            return false;
+        }
+        return shotReadyTime.milliseconds() >= 1010;
+    }
+
+    private void updateFeed() {
+        boolean ready = shootersReady();
+        shotStatus = ready ? "Feeding" : "Recovering";
+        if (ready == feeding) return;
+        feeding = ready;
+        if (feeding) {
+            stopper.setPosition(Constants.STOPPER.OPEN);
+            intake.setPower(1);
+            transfer.setPower(1);
+        } else {
+            stopIntake();
+        }
     }
 
     private Command shoot() {
         return sequential(
-                race(waitUntil(this::shootersReady), waitMs(2500)),
-                conditional(this::shootersReady, sequential(
-                        waitMs(1010),
-                        conditional(this::shootersReady, sequential(
-                                instant(() -> {
-                                    stopper.setPosition(Constants.STOPPER.OPEN);
-                                    intake.setPower(1);
-                                    transfer.setPower(1);
-                                }),
-                                waitMs(1300)
-                        ), instant(() -> {}))
-                ), instant(() -> {})),
+                instant(() -> {
+                    shotNumber++;
+                    shotStatus = "Settling";
+                    shotReadyTime.reset();
+                }),
+                race(waitUntil(this::shotSettled), waitMs(3510)),
+                conditional(this::shotSettled,
+                        race(waitMs(1300), infinite(this::updateFeed)),
+                        instant(() -> shotStatus = "Skipped - readiness timeout")),
                 instant(() -> {
                     stopIntake();
+                    feeding = false;
+                    aligning = false;
                     pollenSS.stopAligning();
-                    nectarSS.stopAligning();
+                    if (!pollenOnly) nectarSS.stopAligning();
+                    if (!shotStatus.startsWith("Skipped")) shotStatus = "Feed window ended";
                 })
         );
     }
@@ -354,8 +467,10 @@ public class auto extends OpMode {
             if (shooterP != null) shooterP.setPower(0);
             if (shooterN != null) shooterN.setPower(0);
             Scheduler.reset();
-            Constants.AUTO.lastPose = follower.pose();
-            Constants.AUTO.alliance = alliance;
+            if (running && follower != null) {
+                Constants.AUTO.lastPose = follower.pose();
+                Constants.AUTO.alliance = alliance;
+            }
         } finally {
             hubs.forEach(LynxModule::setBulkCachingMode);
             hubs.clear();
