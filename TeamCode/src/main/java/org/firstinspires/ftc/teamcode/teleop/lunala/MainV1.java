@@ -60,6 +60,8 @@ public class MainV1 extends OpMode {
     private final Timer telemetryTimer = new Timer();
     private final Timer profiler = new Timer();
     private final Map<LynxModule, LynxModule.BulkCachingMode> hubs = new LinkedHashMap<>();
+    public static double feedMaxDip = 100; // ticks/sec below target once feeding
+    private boolean feeding;
     private boolean lastReady;
     private boolean debug = false;
     private boolean christmas = false;
@@ -202,28 +204,11 @@ public class MainV1 extends OpMode {
         profiler.reset();
         follower.update();  //  strawberry loendafe
         double followerMs = profiler.milliseconds();
-        profiler.reset();
-        pollenSS.update(follower);
-        double pollenSSMs = profiler.milliseconds();
-        profiler.reset();
-        pollenTS.update(follower);
-        double pollenTSMs = profiler.milliseconds();
-        profiler.reset();
-        nectarSS.update(follower);
-        double nectarSSMs = profiler.milliseconds();
-        profiler.reset();
-        nectarTS.update(follower);
-        double nectarTSMs = profiler.milliseconds();
-        boolean ready =
-                pollenSS.getStatus() == enums.shooter.READY &&
-                        pollenTS.getStatus() == enums.turret.ALIGNED &&
-                        (Constants.TELEOP.pollenOnly ||
-                                (nectarSS.getStatus() == enums.shooter.READY &&
-                                        nectarTS.getStatus() == enums.turret.ALIGNED));
         pollenSS.setOffset(Constants.POLLEN.shooter_offset);
         pollenTS.setOffset(Constants.POLLEN.turret_offset);
         nectarSS.setOffset(Constants.NECTAR.shooter_offset);
         nectarTS.setOffset(Constants.NECTAR.turret_offset);
+        Pose previousTarget = target;
         robotZone.setPosition(follower.pose().x(), follower.pose().y());
         robotZone.setRotation(follower.pose().heading());
         if (robotZone.isInside(Constants.POSES.BOTTOM_ZONE)) target = alliance == enums.ALLIANCE.RED ? Constants.POSES.targets[2] : Constants.POSES.targets[3];
@@ -237,36 +222,6 @@ public class MainV1 extends OpMode {
         if (Constants.TELEOP.alwaysAlignShooter) {
             pollenSS.align(target);
             nectarSS.align(target); // shuttup
-        }
-        // drive
-        profiler.reset();
-        ManualDrive.driveOrHold(
-                follower,
-                -gamepad1.left_stick_y,  // forward
-                -gamepad1.left_stick_x,  // lateral
-                -gamepad1.right_stick_x // turn
-        );
-        double driveMs = profiler.milliseconds();
-        // commands
-        if (FLOWER) {
-            if (Math.abs(flower.getPosition() - Constants.FLOWER.IDLE) < 0.001) flower.setPosition(Constants.FLOWER.DOWN);
-            else flower.setPosition(Constants.FLOWER.IDLE);
-        }
-        // if turret or shooter unaligned then do not shoot
-        stopper.setPosition(OUTTAKE ?
-                Constants.STOPPER.OPEN
-                : (FEED && ready
-                ? Constants.STOPPER.OPEN
-                   : Constants.STOPPER.CLOSE));
-        if ((INTAKE && !full) || (FEED && ready)) {
-            intake.setPower(1);
-            transfer.setPower(1);
-        } else if (OUTTAKE) {
-            intake.setPower(-1);
-            transfer.setPower(-1);
-        } else {
-            intake.setPower(0);
-            transfer.setPower(0);  // #bye
         }
         // align
         if (ALIGN) {
@@ -282,6 +237,45 @@ public class MainV1 extends OpMode {
             pollenSS.stopAligning();
             nectarSS.stopAligning();
         }
+        profiler.reset();
+        pollenSS.update(follower);
+        double pollenSSMs = profiler.milliseconds();
+        profiler.reset();
+        pollenTS.update(follower);
+        double pollenTSMs = profiler.milliseconds();
+        profiler.reset();
+        nectarSS.update(follower);
+        double nectarSSMs = profiler.milliseconds();
+        profiler.reset();
+        nectarTS.update(follower);
+        double nectarTSMs = profiler.milliseconds();
+        boolean turretReady = turretReady(pollenTS)
+                && (Constants.TELEOP.pollenOnly || turretReady(nectarTS));
+        boolean ready = turretReady && pollenSS.isReady()
+                && (Constants.TELEOP.pollenOnly || nectarSS.isReady());
+        boolean keepFeeding = feeding && target == previousTarget && turretReady
+                && canKeepFeeding(pollenSS)
+                && (Constants.TELEOP.pollenOnly || canKeepFeeding(nectarSS));
+        feeding = FEED && !OUTTAKE && (ready || keepFeeding);
+
+        // drive
+        profiler.reset();
+        ManualDrive.driveOrHold(
+                follower,
+                -gamepad1.left_stick_y,  // forward
+                -gamepad1.left_stick_x,  // lateral
+                -gamepad1.right_stick_x // turn
+        );
+        double driveMs = profiler.milliseconds();
+        // commands
+        if (FLOWER) {
+            if (Math.abs(flower.getPosition() - Constants.FLOWER.IDLE) < 0.001) flower.setPosition(Constants.FLOWER.DOWN);
+            else flower.setPosition(Constants.FLOWER.IDLE);
+        }
+        stopper.setPosition(OUTTAKE || feeding ? Constants.STOPPER.OPEN : Constants.STOPPER.CLOSE);
+        double intakePower = OUTTAKE ? -1 : ((INTAKE && !full) || feeding ? 1 : 0);
+        intake.setPower(intakePower);
+        transfer.setPower(intakePower);
         if (ready != lastReady) {
             if (ready) {
                 gamepad1.rumble(0.8, 0.8, 1000);
@@ -365,6 +359,9 @@ public class MainV1 extends OpMode {
             if (debug) {  // david ur a loser  nugget
                 telemetryM.addLine(true, "------DEBUG------");
                 telemetryM.addData(true, "Follower:", follower.pose());
+                telemetryM.addData(true, "Aim target", target);
+                telemetryM.addData(true, "Shot ready", ready);
+                telemetryM.addData(true, "Feeding", feeding);
                 telemetryM.addData(true, "stopper", stopper.getPosition());
                 telemetryM.addData(true, "flower", flower.getPosition());
                 telemetryM.addData(true, "debug leds status", debug_led_status);
@@ -383,6 +380,18 @@ public class MainV1 extends OpMode {
             telemetryM.update();
             telemetryTimer.reset();
         }
+    }
+
+    private boolean turretReady(TurretSS turret) {
+        return turret.getStatus() == enums.turret.ALIGNED || turret.getStatus() == enums.turret.ZERO;
+    }
+
+    private boolean canKeepFeeding(ShooterSS shooter) {
+        if (shooter.isReady()) return true;
+        if (!shooter.isAligning() || shooter.getStatus() == enums.shooter.ERROR) return false;
+        double target = shooter.getTargetVelocity();
+        double current = shooter.getCurrentVelocity();
+        return target > 0 && current > 0 && current < target && target - current <= feedMaxDip;
     }
 
     @Override
