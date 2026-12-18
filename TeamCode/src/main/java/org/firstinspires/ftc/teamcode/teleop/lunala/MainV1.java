@@ -27,6 +27,7 @@ import org.firstinspires.ftc.teamcode.subsystems.TurretSS;
 import org.firstinspires.ftc.teamcode.utils.Caching;
 import org.firstinspires.ftc.teamcode.utils.Combined.CombinedServo;
 import org.firstinspires.ftc.teamcode.utils.MultipleTelemetry;
+import org.firstinspires.ftc.teamcode.utils.PanelsRobot;
 import org.firstinspires.ftc.teamcode.utils.TelemetryM;
 
 import java.util.LinkedHashMap;
@@ -38,6 +39,7 @@ public class MainV1 extends OpMode {
     private Caching.CachingDcMotorEx intake, transfer;
     private Caching.CachingServo stopper, flower;
     private Follower follower;
+    private final PanelsRobot panelsRobot = new PanelsRobot();
     private DigitalChannel bb, cL, cR;
     TelemetryM telemetryM;
     private final Prompter prompter = new Prompter(this);
@@ -68,6 +70,7 @@ public class MainV1 extends OpMode {
 
     @Override
     public void init() {
+        panelsRobot.init();
         if (Constants.AUTO.lastPose == null) prompter.prompt("alliance", new OptionPrompt<>("Select Alliance", enums.ALLIANCE.RED, enums.ALLIANCE.BLUE))
                 .prompt("start_pos", new OptionPrompt<>("Starting Position", enums.STARTING_POS.TOP, enums.STARTING_POS.BOTTOM))
                 .onComplete(this::onPromptsComplete);
@@ -203,6 +206,7 @@ public class MainV1 extends OpMode {
         // updates
         profiler.reset();
         follower.update();  //  strawberry loendafe
+        panelsRobot.draw(follower.pose());
         double followerMs = profiler.milliseconds();
         pollenSS.setOffset(Constants.POLLEN.shooter_offset);
         pollenTS.setOffset(Constants.POLLEN.turret_offset);

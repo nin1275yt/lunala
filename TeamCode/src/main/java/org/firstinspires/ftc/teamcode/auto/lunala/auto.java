@@ -30,6 +30,7 @@ import org.firstinspires.ftc.teamcode.subsystems.TurretSS;
 import org.firstinspires.ftc.teamcode.utils.Caching;
 import org.firstinspires.ftc.teamcode.utils.Combined.CombinedServo;
 import org.firstinspires.ftc.teamcode.utils.MultipleTelemetry;
+import org.firstinspires.ftc.teamcode.utils.PanelsRobot;
 import org.firstinspires.ftc.teamcode.utils.TelemetryM;
 
 import java.util.LinkedHashMap;
@@ -49,6 +50,7 @@ import static com.pedropathing.ivy.pedro.PedroCommands.follow;
 @Autonomous(name = "auto", group = ".ftc35707")
 public class auto extends OpMode {
     private Follower follower;
+    private final PanelsRobot panelsRobot = new PanelsRobot();
     private DcMotorEx shooterP, shooterN;
     private Caching.CachingDcMotorEx intake, transfer;
     private Caching.CachingServo stopper, flower;
@@ -94,6 +96,7 @@ public class auto extends OpMode {
 
     @Override
     public void init() {
+        panelsRobot.init();
         Scheduler.reset();
 
         // motors
@@ -264,6 +267,7 @@ public class auto extends OpMode {
         for (LynxModule hub : hubs.keySet()) hub.clearBulkCache();
 
         follower.update();
+        panelsRobot.draw(follower.pose());
         if (parkOnly) {
             Scheduler.execute();
             return;
