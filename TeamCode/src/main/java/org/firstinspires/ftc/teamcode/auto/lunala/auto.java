@@ -232,7 +232,7 @@ public class auto extends OpMode {
     public void start() {
         if (alliance == null || startPos == null || (!parkOnly && auto == null)) {
             telemetryM.addLine("Complete the INIT selections before pressing Start.");
-            telemetryM.update();
+            telemetryM.update();  //  nugget
             requestOpModeStop();
             return;
         }
@@ -246,7 +246,7 @@ public class auto extends OpMode {
 
         flower.setPosition(Constants.FLOWER.IDLE);
         ledss.setColor(Constants.LED.IDLE);
-        debugR.setColor(enums.DEBUG_LED.RED);
+        debugR.setColor(enums.DEBUG_LED.RED); // hi
         debugL.setColor(enums.DEBUG_LED.GREEN);
 
         if (!parkOnly) {
@@ -270,6 +270,12 @@ public class auto extends OpMode {
         panelsRobot.draw(follower.pose());
         if (parkOnly) {
             Scheduler.execute();
+            if (telemetryTimer.milliseconds() >= 200) {
+                telemetryM.addData("Park following", follower.following());
+                telemetryM.addData("Park pose", follower.pose());
+                telemetryM.update();
+                telemetryTimer.reset();
+            }
             return;
         }
         if (aligning) {
@@ -326,7 +332,7 @@ public class auto extends OpMode {
         boolean red = alliance == enums.ALLIANCE.RED;
         Pose start = Constants.POSES.startPoses[red ? 0 : 3];
         Pose park = red ? redTopPark : blueBottomPark;
-        return followAtSpeed(follower, Paths.line(start, park).constant(start), 0.35);
+        return followAtSpeed(follower, Paths.line(start, park).constant(start), 1);
     }
 
     private boolean twoTipSelected() {
@@ -362,7 +368,7 @@ public class auto extends OpMode {
                 instant(() -> flower.setPosition(Constants.FLOWER.IDLE)),
                 instant(this::startIntake),
                 followAtSpeed(follower, Paths.line(start, shoot1Intake)
-                        .constant(shoot1Intake), 0.5),
+                        .constant(shoot1Intake), 0.5).raceWith(waitMs(1500)),
                 waitMs(800),
                 instant(this::stopIntake),
                 // move to shoot 2
@@ -433,7 +439,7 @@ public class auto extends OpMode {
                 }),
                 race(waitUntil(this::shotSettled), waitMs(3510)),
                 conditional(this::shotSettled,
-                        race(waitMs(1300), infinite(this::updateFeed)),
+                        race(waitMs(3000), infinite(this::updateFeed)),
                         instant(() -> shotStatus = "Skipped - readiness timeout")),
                 instant(() -> {
                     stopIntake();

@@ -166,5 +166,7 @@ public class Constants {
         public static double TOLERANCE_DEG = 15;
         public static double WRAP_MIN_DEG = -180;
         public static double WRAP_MAX_DEG = 180;
+        public static double TURRET_POS_PER_SECOND = 0.5;
+        public static double servo_Offset = 0.004;
     }
 }

@@ -131,10 +131,12 @@ public class MainV1 extends OpMode {
         if (Constants.AUTO.lastPose != null) {
             follower.setPose(Constants.AUTO.lastPose);
             alliance = Constants.AUTO.alliance;
+            Constants.AUTO.lastPose = null;
+            Constants.AUTO.alliance = null;
             telemetryM.addLine("LUNALA Team 35707");
             telemetryM.addLine(true, "INIT DONE!");
-            telemetryM.addData(true, "Alliance", "auto");
-            telemetryM.addData(true, "Starting pos", "auto");
+            telemetryM.addData(true, "Alliance", alliance);
+            telemetryM.addData(true, "Starting pos", follower.pose());
             telemetryM.update();
         }
         for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
@@ -290,13 +292,26 @@ public class MainV1 extends OpMode {
             }
             lastReady = ready;
         }
-        // fixes
+        // second controller
         if (gamepad2.dpadRightWasPressed()) {
             Constants.NECTAR.turret_offset += 5;
             Constants.POLLEN.turret_offset += 5;
         } else if (gamepad2.dpadLeftWasPressed()) {
             Constants.NECTAR.turret_offset -= 5;
             Constants.POLLEN.turret_offset -= 5;
+        } else if (gamepad2.dpadUpWasPressed()) {
+            Constants.NECTAR.turret_offset += 10;
+            Constants.POLLEN.turret_offset += 10;
+        } else if (gamepad2.dpadDownWasPressed()) {
+            Constants.NECTAR.turret_offset -= 10;
+            Constants.POLLEN.turret_offset -= 10;
+        }
+        if (gamepad2.rightTriggerWasPressed()) {
+            Constants.NECTAR.shooter_offset += 5;
+            Constants.POLLEN.shooter_offset += 5;
+        } else if (gamepad2.leftTriggerWasPressed()) {
+            Constants.NECTAR.shooter_offset -= 5;
+            Constants.POLLEN.shooter_offset -= 5;
         }
         // leds
         if (pollenSS.getStatus().equals(enums.shooter.ERROR) || nectarSS.getStatus().equals(enums.shooter.ERROR)) ledss.setColor(Constants.LED.ERROR);

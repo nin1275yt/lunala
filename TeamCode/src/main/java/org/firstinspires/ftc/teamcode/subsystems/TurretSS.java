@@ -71,9 +71,10 @@ public class TurretSS {
         double minChange = Math.abs(Constants.TURRETS.PPR) * Math.toRadians(Constants.TURRETS.MIN_CHANGE_DEG);
         if (Double.isNaN(lastPosition)
                 || Math.abs(position - lastPosition) >= minChange) {
-            turret.setPosition(position);
+            turret.setPositionWithOffset(position,Constants.TURRETS.servo_Offset);
             lastPosition = position;
         }
+
     }
     private double getPos() {
         double position = turret.getPosition(); // OOooOOOOOOOOOO

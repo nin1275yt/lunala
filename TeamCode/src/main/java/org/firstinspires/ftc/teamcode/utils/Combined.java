@@ -252,6 +252,11 @@ public class Combined {
                 servo.setPosition(position);
             }
         }
+        public void setPositionWithOffset(double position, double offset){
+            for (int i = 0; i < 2; i++) {
+                servos.get(i).setPosition(position+offset*(i==1? 1:-1));
+            }
+        }
 
         public void scaleRange(double min, double max) {
             for (Servo servo : servos) {

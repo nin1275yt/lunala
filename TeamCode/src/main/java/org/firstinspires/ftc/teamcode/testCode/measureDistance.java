@@ -102,9 +102,9 @@ public class measureDistance extends LinearOpMode {
                 int index = Math.max(0, Math.min(Constants.POSES.targets.length - 1, targetIndex));
                 Pose target = Constants.POSES.targets[index];
                 pollenTS.align(target);
-                nectarTS.align(target);
+                //nectarTS.align(target);
                 pollenTS.update(follower);
-                nectarTS.update(follower);
+                //nectarTS.update(follower);
                 // controls
                 if (gamepad1.aWasPressed()) shoot = !shoot;
                 velo = Double.isFinite(velo) ? Math.max(0, Math.min(maxVelo, velo)) : 0;
